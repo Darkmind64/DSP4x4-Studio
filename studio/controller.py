@@ -79,7 +79,12 @@ class Controller(QObject):
         self._snap_timer = QTimer(self, singleShot=True, interval=600, timeout=self._commit_snapshot)
         self.jobDone.connect(lambda cb, res: cb(res) if cb else None)
         self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
+
+    def start(self) -> None:
+        """Démarre le fil USB — à appeler une fois les signaux branchés (sinon la connexion,
+        devenue rapide, pourrait être annoncée avant que la fenêtre n'écoute)."""
+        if not self._thread.is_alive():
+            self._thread.start()
 
     # ---------------------------------------------------------------- thread
     def _run(self) -> None:
@@ -143,7 +148,6 @@ class Controller(QObject):
         try:
             ident = self.dev.open()
             prog = self.dev.read_program()
-            names = self._read_names()
             slot = self.dev.current_preset()
         except Exception as e:      # noqa: BLE001
             self.dev.close()
@@ -153,9 +157,11 @@ class Controller(QObject):
             self._writes.clear()       # rien d'ancien ne doit écraser l'état réel du DSP
         self.connected = True
         self.jobDone.emit(lambda _: self._loaded(prog, push=False), None)
-        self.presetNames.emit(names)
         self.currentSlot.emit(slot)
         self.connectionChanged.emit(True, ident)
+        # les 30 noms de presets (30 requêtes USB) sont lus ensuite, en tâche de fond :
+        # l'interface est utilisable dès que le programme courant est chargé
+        self.job(lambda d: self._read_names(), lambda n: isinstance(n, list) and self.presetNames.emit(n))
 
     def _read_names(self) -> list[str]:
         raw = self.dev.preset_names()          # index k -> U(k+1)
@@ -168,7 +174,8 @@ class Controller(QObject):
             except Exception:  # noqa: BLE001
                 pass
         self._stop.set()
-        self._thread.join(1.5)
+        if self._thread.is_alive():
+            self._thread.join(1.5)
         self.dev.close()
 
     # ------------------------------------------------------------- éditions
@@ -268,15 +275,16 @@ class Controller(QObject):
         self.job(lambda d: d.recall(slot), done)
 
     # ------------------------------------------------------------------ solo
-    def set_solo(self, out: int | None) -> None:
-        """Solo logiciel : coupe les autres sorties, restaure à la sortie du solo."""
-        if self._solo_saved is None and out is not None:
+    def set_solo(self, out) -> None:
+        """Solo logiciel (une sortie ou un ensemble de sorties) : coupe les autres, restaure à la sortie du solo."""
+        keep = None if out is None else ({out} if isinstance(out, int) else set(out))
+        if self._solo_saved is None and keep is not None:
             self._solo_saved = [o.mute for o in self.prog.outputs]
         for k, o in enumerate(self.prog.outputs):
-            if out is None:
+            if keep is None:
                 o.mute = self._solo_saved[k] if self._solo_saved else o.mute
             else:
-                o.mute = k != out
+                o.mute = k not in keep
             self.write(("mute", 4 + k), "set_mute", 4 + k, o.mute)
         if out is None:
             self._solo_saved = None

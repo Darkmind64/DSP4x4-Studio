@@ -2,6 +2,10 @@
 import os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtCore import QSettings as _QS
+import tempfile as _tf
+_QS.setDefaultFormat(_QS.IniFormat)                       # réglages de test isolés : ne touche pas
+_QS.setPath(_QS.IniFormat, _QS.UserScope, _tf.mkdtemp())   # aux réglages réels de l'utilisateur
 from PySide6.QtWidgets import QApplication
 from PySide6.QtCore import QSettings
 app = QApplication.instance() or QApplication([])
@@ -26,6 +30,12 @@ class FakeDSP:
     def preset_names(self): return ["Default Preset"] * 30
     def current_preset(self): return 0
     def meters(self): time.sleep(0.005); return [-20.0] * 8
+    def peek_stored(self, slots):
+        out = {}
+        for s in slots:
+            p = Program.from_dump(self.stored[s][1]) if s in self.stored else Program()
+            out[s] = p
+        return out
     def __getattr__(self, name):
         if name.startswith("set_") or name in ("store", "test_tone", "copy_channel"):
             def f(*a):
@@ -49,7 +59,7 @@ def pump(ms=300):
 fake = FakeDSP()
 C.DSP4x4 = lambda: fake
 C.DSP4x4.present = staticmethod(lambda: True)
-ctl = C.Controller()
+ctl = C.Controller(); ctl.start()
 pump(2600)
 assert fake.connected_, "connexion simulée"
 from studio.edit import Editor
@@ -124,6 +134,31 @@ d = p.to_dump(); q = Program.from_dump(d)
 assert q.to_dump() == d and q.outputs[2].peq[6].bypass and q.inputs[3].mute and q.outputs[1].comp.ratio == 15; ok += 1
 assert Program.from_json(p.to_json()).to_dump() == d; ok += 1
 assert Program.from_prs(p.to_prs()).to_dump()[2:420] == d[2:420]; ok += 1
+
+# 10. courbes : cache en lecture seule, Bessel à -3 dB, cache invalidé par un changement
+import numpy as np
+from dsp4x4 import response as R
+o = p.outputs[0]; h1 = R.output_response(o)
+assert R.output_response(o) is h1 and not h1.flags.writeable; ok += 1
+o.peq[0].gain = 150; assert R.output_response(o) is not h1; ok += 1
+fi = P.freq_to_idx(500); fa = P.idx_to_freq(fi)
+for t in (4, 7, 9):
+    for hp in (True, False):
+        assert abs(np.interp(fa, R.FREQS, R.mag_db(R.xover_response(fi, t, hp))) + 3.01) < 0.05, (t, hp)
+ok += 1
+
+# 11. alignement : réponse impulsionnelle, arrivée, polarité, délais
+from studio import align
+ref = align.log_sweep(T=1.0)
+for d_ms, pol in ((4.0, 1), (7.5, -1)):
+    h = np.zeros(2400); h[int(d_ms * 48)] = pol; h[int(d_ms * 48) + 200] = 0.3 * pol
+    rec = np.pad(np.convolve(ref, h), (0, 9600))
+    t, pp, snr = align.arrival(align.impulse_response(rec, ref))
+    assert abs(t * 1000 - d_ms) < 0.05 and pp == pol and snr > 40, (t, pp, snr)
+ok += 1
+assert align.plan_delays({0: 0.004, 1: 0.0075}, {0: 0, 1: 0}) == {0: 168, 1: 0}; ok += 1
+noise = np.random.default_rng(0).normal(0, 1, 96000); y = noise.copy(); y[144:] -= 0.8 * noise[:-144]
+lag, val = align.autocorr_peak(y); assert abs(lag - 3.0) < 0.05 and val < 0; ok += 1
 
 ctl.shutdown()
 print(f"{ok} tests OK")

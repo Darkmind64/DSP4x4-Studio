@@ -202,6 +202,11 @@ class MqttBridge(QObject):
             "select/dsp4x4/preset": dict(name="Preset", unique_id="dsp4x4_preset", command_topic=f"{b}/preset/set",
                                          state_topic=f"{b}/state", value_template="{{ value_json.preset }}",
                                          options=["F00"] + [f"U{i:02d}" for i in range(1, 31)], icon="mdi:tune"),
+            "binary_sensor/dsp4x4/clip": dict(name="Saturation", unique_id="dsp4x4_clip", state_topic=f"{b}/clip",
+                                              value_template="{{ value_json.state }}", json_attributes_topic=f"{b}/clip",
+                                              device_class="problem", icon="mdi:alert-octagon"),
+            "event/dsp4x4/clip_event": dict(name="Alerte saturation", unique_id="dsp4x4_clip_event", state_topic=f"{b}/clip_event",
+                                            event_types=["clip"], icon="mdi:waveform"),
         }
         for path, cfg in cfgs.items():
             cfg.update(av); cfg["device"] = dev
@@ -220,3 +225,39 @@ class MqttBridge(QObject):
             self._last_state = state
             self.client.publish(f"{self.BASE}/state", json.dumps(
                 {"volume": round(volume, 1), "mute": mute, "preset": "F00" if slot == 0 else f"U{slot:02d}"}), retain=True)
+
+    def publish_clip(self, on: bool, channel: str = "", level: float = 0.0):
+        """Alerte saturation : capteur binaire (ON/OFF) + évènement à chaque nouvelle alerte."""
+        if not (self.client and self.connected):
+            return
+        self.client.publish(f"{self.BASE}/clip", json.dumps({"state": "ON" if on else "OFF", "channel": channel,
+                                                              "level_dbfs": round(level, 1)}), retain=True)
+        if on:
+            self.client.publish(f"{self.BASE}/clip_event", json.dumps({"event_type": "clip", "channel": channel,
+                                                                      "level_dbfs": round(level, 1)}))
+
+
+class ClipWatch(QObject):
+    """Surveille les vumètres : au-delà du seuil, alerte (une fois par voie toutes les `hold` secondes)."""
+    alert = Signal(int, float)       # voie (0..7), niveau dBFS
+    cleared = Signal()
+
+    def __init__(self, threshold=-1.0, hold=10.0):
+        super().__init__()
+        self.threshold, self.hold, self.enabled = threshold, hold, True
+        self._last = [-1e9] * 8
+        self._active_until = 0.0
+
+    def feed(self, levels):
+        if not self.enabled:
+            return
+        now = time.monotonic()
+        for ch, lv in enumerate(levels[:8]):
+            if lv >= self.threshold:
+                self._active_until = now + self.hold
+                if now - self._last[ch] >= self.hold:
+                    self._last[ch] = now
+                    self.alert.emit(ch, lv)
+        if self._active_until and now > self._active_until:
+            self._active_until = 0.0
+            self.cleared.emit()

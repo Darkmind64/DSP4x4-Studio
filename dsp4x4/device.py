@@ -201,6 +201,18 @@ class DSP4x4:
             if progress:
                 progress(n, len(steps))
 
+    def peek_stored(self, slots: list[int]) -> dict[int, Program]:
+        """Lit des presets stockés sans changer le réglage en cours (remis en place après la lecture)."""
+        with self._lock:
+            current = self.read_program()
+            out = {}
+            try:
+                for s in slots:
+                    out[s] = self.read_stored(s)
+            finally:
+                self.write_program(current)
+            return out
+
     def full_backup(self, progress: Callable[[int, int], None] | None = None) -> dict:
         """Sauvegarde complète : bloc système, programme courant et les 30 presets stockés.
         La lecture d'un preset le rend actif : le programme courant est donc remis en place à la fin."""

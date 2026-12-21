@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QSizePo
                                QInputDialog)
 
 from .theme import Theme
+from . import skins
 
 MONO = QFont("JetBrains Mono")
 MONO.setStyleHint(QFont.Monospace)
@@ -44,6 +45,7 @@ class Knob(QWidget):
         self.title, self.lo, self.hi, self.fmt, self.parse = title, lo, hi, fmt, parse
         self.default = value if default is None else default
         self._v = value
+        size = int(size * (Themed.theme.scale if Themed.theme else 1))
         self._size = size
         self._drag = None
         self.color: QColor | None = None
@@ -108,43 +110,23 @@ class Knob(QWidget):
             super().keyPressEvent(e)
 
     def paintEvent(self, _):
-        t = Themed.theme
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        s = self._size
-        r = QRectF((self.width() - s) / 2, 2, s, s)
-        acc = self.color or t.c("accent")
-        pen = QPen(t.c("border"), 6, Qt.SolidLine, Qt.RoundCap)
-        p.setPen(pen)
-        p.drawArc(r.adjusted(4, 4, -4, -4), -45 * 16, 270 * 16)
-        pen.setColor(acc)
-        p.setPen(pen)
-        span = int(-270 * 16 * self._frac())
-        p.drawArc(r.adjusted(4, 4, -4, -4), 225 * 16, span)
-        p.setPen(Qt.NoPen)
-        p.setBrush(t.c("panel2"))
-        inner = r.adjusted(13, 13, -13, -13)
-        p.drawEllipse(inner)
-        a = math.radians(225 - 270 * self._frac())
-        c = inner.center()
-        rad = inner.width() / 2 - 4
-        p.setPen(QPen(t.c("text"), 2.5, Qt.SolidLine, Qt.RoundCap))
-        p.drawLine(c, QPointF(c.x() + rad * math.cos(a), c.y() - rad * math.sin(a)))
-        p.setPen(t.c("text"))
-        f = QFont(MONO); f.setPointSizeF(9.5); f.setBold(True); p.setFont(f)
-        p.drawText(QRectF(0, s + 2, self.width(), 16), Qt.AlignCenter, self.fmt(self._v))
-        p.setPen(t.c("muted"))
-        f = QFont(); f.setPointSizeF(8.5); p.setFont(f)
-        p.drawText(QRectF(0, s + 18, self.width(), 16), Qt.AlignCenter, self.title)
+        if not self.isEnabled():
+            p.setOpacity(0.45)
+        skins.paint_knob(p, Themed.theme, self.width(), self._size, self._frac(), self.fmt(self._v), self.title, self.color)
 
 
 # ------------------------------------------------------------------ Meter
 class Meter(QWidget):
     """Vumètre vertical -60..0 dBFS avec maintien de crête."""
 
-    def __init__(self, width=8, parent=None):
+    def __init__(self, width=8, parent=None, horizontal=False):
         super().__init__(parent)
-        self.setFixedWidth(width)
+        self.horizontal = horizontal
+        if horizontal:
+            self.setFixedHeight(width)
+        else:
+            self.setFixedWidth(int(width * (Themed.theme.scale if Themed.theme else 1)))
         self.level = -120.0
         self.peak = -120.0
         self._peak_age = 0
@@ -165,22 +147,9 @@ class Meter(QWidget):
         return max(0.0, min(1.0, (db + 60) / 60))
 
     def paintEvent(self, _):
-        t = Themed.theme
         p = QPainter(self)
-        r = QRectF(self.rect())
-        if self.muted:
-            p.setOpacity(0.25)
-        p.setPen(Qt.NoPen)
-        p.setBrush(t.c("bg"))
-        p.drawRoundedRect(r, 3, 3)
-        h = r.height() * self.frac(self.level)
-        g = QLinearGradient(0, r.bottom(), 0, r.top())
-        g.setColorAt(0, t.c("ok")); g.setColorAt(0.7, t.c("ok")); g.setColorAt(0.87, t.c("warn")); g.setColorAt(1, t.c("danger"))
-        p.setBrush(g)
-        p.drawRoundedRect(QRectF(r.left(), r.bottom() - h, r.width(), h), 3, 3)
-        if self.peak > -60:
-            y = r.bottom() - r.height() * self.frac(self.peak)
-            p.fillRect(QRectF(r.left(), y - 1, r.width(), 2), t.c("danger") if self.peak > -3 else t.c("text"))
+        p.setRenderHint(QPainter.Antialiasing)
+        skins.paint_meter(p, Themed.theme, QRectF(self.rect()), self.level, self.peak, self.muted, self.horizontal)
 
 
 # ------------------------------------------------------------------ Fader
@@ -190,7 +159,8 @@ class Fader(QWidget):
     def __init__(self, lo: int, hi: int, value: int, default: int, parent=None):
         super().__init__(parent)
         self.lo, self.hi, self._v, self.default = lo, hi, value, default
-        self.setMinimumSize(28, 120)
+        t = Themed.theme
+        self.setMinimumSize(44 if t and t.fader == "longthrow" else int(28 * (t.scale if t else 1)) + 8, 120)
         self.setCursor(Qt.SizeVerCursor)
         self.setFocusPolicy(Qt.WheelFocus)
         self.setToolTip("Glisser / molette · Maj = fin · double-clic = 0 dB")
@@ -231,21 +201,8 @@ class Fader(QWidget):
         self.setValue(self._v + (step if e.angleDelta().y() > 0 else -step), emit=True)
 
     def paintEvent(self, _):
-        t = Themed.theme
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        cx = self.width() / 2
-        p.fillRect(QRectF(cx - 1.5, 9, 3, self.height() - 18), t.c("border"))
-        p.setPen(QPen(t.c("muted"), 1))
-        for v in (self.lo, self.default, self.hi):
-            y = self._y(v)
-            p.drawLine(QPointF(cx - 10, y), QPointF(cx - 6, y))
-        y = self._y(self._v)
-        p.setPen(Qt.NoPen)
-        p.setBrush(t.c("text"))
-        p.drawRoundedRect(QRectF(cx - 13, y - 7, 26, 14), 4, 4)
-        p.setBrush(t.c("bg"))
-        p.drawRect(QRectF(cx - 9, y - 0.75, 18, 1.5))
+        marks = [self._y(v) for v in (self.lo, self.default, self.hi)]
+        skins.paint_fader(QPainter(self), Themed.theme, self.width(), self.height(), self._y(self._v), marks)
 
 
 # ------------------------------------------------------------ ChannelStrip
@@ -270,7 +227,7 @@ class ChannelStrip(QFrame):
         lay.addWidget(self.badges)
         mid = QHBoxLayout()
         mid.setSpacing(6)
-        self.meter = Meter(8)
+        self.meter = Meter(12 if Themed.theme and Themed.theme.meter in ("led", "vfd") else 8)
         self.fader = Fader(0, 400, 280, 280)
         mid.addStretch(); mid.addWidget(self.meter); mid.addWidget(self.fader); mid.addStretch()
         lay.addLayout(mid, 1)
@@ -297,8 +254,9 @@ class ChannelStrip(QFrame):
             b.setProperty("class", "small")
         b.setCheckable(True)
         b.setToolTip(tip)
-        b.setFixedHeight(26)
-        b.setMinimumWidth(30)
+        sc = Themed.theme.scale if Themed.theme else 1
+        b.setFixedHeight(int(26 * sc) + (6 if sc > 1 else 0))
+        b.setMinimumWidth(int(30 * sc))
         return b
 
     def mousePressEvent(self, e):
@@ -365,11 +323,13 @@ def _path(spec) -> QPainterPath:
 
 
 class NavButton(QPushButton):
-    def __init__(self, text, icon, parent=None):
+    def __init__(self, text, icon, parent=None, dock=False):
         super().__init__(parent)
         self.text_, self.icon_ = text, _path(NAV_ICONS[icon])
+        self.dock = dock
         self.setCheckable(True)
-        self.setFixedSize(68, 60)
+        sc = Themed.theme.scale if Themed.theme else 1
+        self.setFixedSize(int(96 * sc), int(62 * sc)) if dock else self.setFixedSize(68, 60)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip(text)
         self.setStyleSheet("QPushButton{border:0;background:transparent;} QPushButton:checked{background:transparent;}")
@@ -381,17 +341,25 @@ class NavButton(QPushButton):
         on = self.isChecked()
         if on or self.underMouse():
             bg = t.c("accent", 38 if on else 18)
+            if self.dock and t.material == "glass" and on:
+                bg = QColor(255, 255, 255, 235)
             p.setPen(Qt.NoPen); p.setBrush(bg)
-            p.drawRoundedRect(QRectF(self.rect()).adjusted(4, 2, -4, -2), 10, 10)
+            rad = self.height() / 2 - 2 if t.material == "glass" else min(t.radius, 18)
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(4, 2, -4, -2), rad, rad)
         col = t.c("accent") if on else t.c("muted")
+        if self.dock and t.material == "glass":
+            col = QColor("#1E1B4B") if on else QColor("#FFFFFF")
         p.save()
-        p.translate(self.width() / 2 - 10, 9)
+        sc = t.scale if self.dock else 1
+        p.translate(self.width() / 2 - 10 * sc, 9 * sc)
+        p.scale(sc, sc)
         p.setPen(QPen(col, 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)); p.setBrush(Qt.NoBrush)
         p.drawPath(self.icon_)
         p.restore()
         p.setPen(col)
-        f = QFont(); f.setPointSizeF(8); p.setFont(f)
-        p.drawText(QRectF(0, 34, self.width(), 18), Qt.AlignCenter, self.text_)
+        f = QFont(t.font); f.setPointSizeF(8 * (t.scale if self.dock else 1)); f.setBold(self.dock); p.setFont(f)
+        p.drawText(QRectF(0, self.height() - 26 * (t.scale if self.dock else 1), self.width(), 18 * (t.scale if self.dock else 1)),
+                   Qt.AlignCenter, self.text_.upper() if t.upper else self.text_)
 
 
 class CompCurve(QWidget):

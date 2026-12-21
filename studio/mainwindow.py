@@ -1,23 +1,29 @@
 """Fenêtre principale de DSP4x4 Studio."""
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, QSettings, Qt, QTimer
+import sys
+
+from PySide6.QtCore import QProcess, QRectF, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout,
                                QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QProgressBar, QPushButton,
-                               QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
+                               QSpinBox, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from dsp4x4 import protocol as P
 
 from . import __version__
 from .controller import Controller
 from .edit import Editor
-from .integrations import KnobReader, Master, MqttBridge
+from .integrations import ClipWatch, KnobReader, Master, MqttBridge
 from .measure import MeasurePage
 from .pages_main import ConsolePage, InputsPage, OutputsPage, RoutingPage, Page
 from .pages_tools import PresetsPage, ToolsPage, slot_name
-from .theme import THEMES, qss
+from . import skins
+from .theme import FAMILIES, THEMES, qss
 from .widgets import NavButton, Themed, card, label
+
+
+SETTINGS = ("AAMI", "DSP4x4 Studio")      # remplacé par les tests (réglages isolés)
 
 
 def app_icon(accent="#3DD6F5") -> QIcon:
@@ -39,12 +45,17 @@ class SettingsPage(Page):
         row = QHBoxLayout(); row.setSpacing(14)
         # thèmes
         tc = card(); tl = QVBoxLayout(tc); tl.setContentsMargins(16, 14, 16, 14)
-        tl.addWidget(label("Thème", "title"))
+        tl.addWidget(label("Style", "title"))
         self.themes = QButtonGroup(self)
+        last_fam = None
         for name, t in THEMES.items():
+            grp = "Moderne · couleurs" if t.family == "Moderne" else "Styles"
+            if grp != last_fam:
+                last_fam = grp
+                tl.addWidget(label(grp, "muted"))
             b = QPushButton(f"  {name}"); b.setCheckable(True)
             pm = QPixmap(36, 18); pm.fill(Qt.transparent); pp = QPainter(pm); pp.setRenderHint(QPainter.Antialiasing)
-            pp.setBrush(QColor(t.bg)); pp.setPen(QColor(t.border)); pp.drawRoundedRect(0, 0, 35, 17, 4, 4)
+            pp.setBrush(QColor(t.bg)); pp.setPen(t.c("border")); pp.drawRoundedRect(0, 0, 35, 17, 4, 4)
             pp.setBrush(QColor(t.accent)); pp.setPen(Qt.NoPen); pp.drawEllipse(20, 3, 12, 12); pp.end()
             b.setIcon(QIcon(pm)); b.setIconSize(pm.size()); b.setStyleSheet("text-align:left")
             self.themes.addButton(b); tl.addWidget(b)
@@ -80,9 +91,24 @@ class SettingsPage(Page):
         ml.addWidget(self.m_on, 1, 0, 1, 2)
         b = QPushButton("Connecter"); b.setObjectName("primary"); ml.addWidget(b, 6, 0, 1, 2)
         self.m_status = label("", "muted"); ml.addWidget(self.m_status, 7, 0, 1, 2)
-        ml.addWidget(label("Entités créées : Volume (dB), Mute, Preset.", "muted"), 8, 0, 1, 2)
+        ml.addWidget(label("Entités créées : Volume (dB), Mute, Preset,\nSaturation (capteur + évènement).", "muted"), 8, 0, 1, 2)
         ml.setRowStretch(9, 1)
         row.addWidget(mc, 1)
+        # alertes
+        ac = card(); al = QGridLayout(ac); al.setContentsMargins(16, 14, 16, 14)
+        al.addWidget(label("Alerte saturation", "title"), 0, 0, 1, 2)
+        self.c_on = QCheckBox("Surveiller les niveaux"); self.c_on.setChecked(win.clip.enabled)
+        self.c_thr = QDoubleSpinBox(); self.c_thr.setRange(-12, 0); self.c_thr.setSingleStep(0.5); self.c_thr.setSuffix(" dBFS")
+        self.c_thr.setValue(win.clip.threshold)
+        self.c_win = QCheckBox("Notification Windows"); self.c_win.setChecked(s.value("clip/windows", True, type=bool))
+        al.addWidget(self.c_on, 1, 0, 1, 2); al.addWidget(label("Seuil"), 2, 0); al.addWidget(self.c_thr, 2, 1)
+        al.addWidget(self.c_win, 3, 0, 1, 2)
+        al.addWidget(label("Alerte aussi Home Assistant (capteur\n« Saturation » + évènement) si MQTT est actif.", "muted"), 4, 0, 1, 2)
+        al.setRowStretch(5, 1)
+        row.addWidget(ac, 1)
+        self.c_on.toggled.connect(lambda on: (setattr(win.clip, "enabled", on), s.setValue("clip/enabled", on)))
+        self.c_thr.valueChanged.connect(lambda x: (setattr(win.clip, "threshold", x), s.setValue("clip/threshold", x)))
+        self.c_win.toggled.connect(lambda on: s.setValue("clip/windows", on))
         v.addLayout(row)
         v.addWidget(label(f"DSP4x4 Studio {__version__} · protocole décodé le 21/12/2026 · Davy Eprinchard A.A.M.I", "muted"))
         v.addStretch()
@@ -106,7 +132,7 @@ class SettingsPage(Page):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.settings = QSettings("AAMI", "DSP4x4 Studio")
+        self.settings = QSettings(*SETTINGS)
         self.theme = THEMES.get(self.settings.value("theme", "Nocturne"), THEMES["Nocturne"])
         Themed.theme = self.theme
         QApplication.instance().setStyleSheet(qss(self.theme))
@@ -119,15 +145,26 @@ class MainWindow(QMainWindow):
         self.master = Master(self.ed, self.settings)
         self.knob = KnobReader()
         self.mqtt = MqttBridge()
+        self.clip = ClipWatch(float(self.settings.value("clip/threshold", -1.0)))
+        self.clip.enabled = self.settings.value("clip/enabled", True, type=bool)
+        self.tray = None
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray = QSystemTrayIcon(app_icon(self.theme.accent), self); self.tray.setToolTip("DSP4x4 Studio"); self.tray.show()
         self.slot = 0
         self.names = [""] * 31
 
-        root = QWidget(); root.setObjectName("root"); self.setCentralWidget(root)
+        root = _Root(); root.setObjectName("root"); self.setCentralWidget(root)
+        dock = self.theme.nav == "dock"
         outer = QVBoxLayout(root); outer.setContentsMargins(0, 0, 0, 0); outer.setSpacing(0)
         outer.addWidget(self._topbar())
         body = QHBoxLayout(); body.setContentsMargins(0, 0, 0, 0); body.setSpacing(0)
-        side = QFrame(); side.setObjectName("sidebar"); side.setFixedWidth(84)
-        sl = QVBoxLayout(side); sl.setContentsMargins(8, 12, 8, 12); sl.setSpacing(4)
+        if dock:
+            side = QFrame(); side.setObjectName("dock")
+            sl = QHBoxLayout(side); sl.setContentsMargins(16, 6, 16, 6); sl.setSpacing(6)
+            sl.addStretch()
+        else:
+            side = QFrame(); side.setObjectName("sidebar"); side.setFixedWidth(84)
+            sl = QVBoxLayout(side); sl.setContentsMargins(8, 12, 8, 12); sl.setSpacing(4)
         self.stack = QStackedWidget()
         self.pages: dict[str, Page] = {}
         self.nav = QButtonGroup(self)
@@ -139,8 +176,15 @@ class MainWindow(QMainWindow):
             self._add_page(key, text, icon, cls(self.ed, self), sl)
         sl.addStretch()
         self._add_page("settings", "Réglages", "settings", SettingsPage(self.ed, self), sl)
-        body.addWidget(side); body.addWidget(self.stack, 1)
-        outer.addLayout(body, 1)
+        if dock:
+            sl.addStretch()
+            body.addWidget(self.stack, 1)
+            outer.addLayout(body, 1)
+            wrap = QHBoxLayout(); m = 14 if self.theme.material == "glass" else 0
+            wrap.setContentsMargins(m, 0, m, m); wrap.addWidget(side); outer.addLayout(wrap)
+        else:
+            body.addWidget(side); body.addWidget(self.stack, 1)
+            outer.addLayout(body, 1)
         self.toast_lbl = QLabel(self); self.toast_lbl.hide()
         self.toast_timer = QTimer(self, singleShot=True, interval=3500, timeout=self.toast_lbl.hide)
         self.prog_bar = QProgressBar(self); self.prog_bar.hide(); self.prog_bar.setFixedWidth(320)
@@ -160,6 +204,9 @@ class MainWindow(QMainWindow):
         self.knob.turned.connect(self.master.nudge)
         self.knob.pressed.connect(self.master.toggle_mute)
         self.mqtt.command.connect(self._mqtt_cmd)
+        self.ctl.meters.connect(self.clip.feed)
+        self.clip.alert.connect(self._clip)
+        self.clip.cleared.connect(lambda: self.mqtt.publish_clip(False))
         self._refresh_timer = QTimer(self, singleShot=True, interval=80, timeout=self._refresh_current)
         self._state_timer = QTimer(self, interval=2000, timeout=self._publish_state); self._state_timer.start()
         QShortcut(QKeySequence.Undo, self, self.ctl.undo)
@@ -175,24 +222,27 @@ class MainWindow(QMainWindow):
             self.mqtt.start(s.value("mqtt/host", ""), int(s.value("mqtt/port", 1883)), s.value("mqtt/user", ""), s.value("mqtt/password", ""))
         self.go("console")
         self.refresh_all()
+        self.ctl.start()
         geo = self.settings.value("geometry")
         if geo:
             self.restoreGeometry(geo)
 
     # ------------------------------------------------------------ structure
     def _add_page(self, key, text, icon, page, lay):
-        b = NavButton(text, icon); self.nav.addButton(b); lay.addWidget(b, 0, Qt.AlignHCenter)
+        dock = self.theme.nav == "dock"
+        b = NavButton(text, icon, dock=dock); self.nav.addButton(b)
+        lay.addWidget(b, 0, Qt.AlignVCenter if dock else Qt.AlignHCenter)
         b.clicked.connect(lambda _, k=key: self.go(k))
         self.pages[key] = page
         self.stack.addWidget(page)
         page._nav = b
 
     def _topbar(self):
-        bar = QFrame(); bar.setObjectName("topbar"); bar.setFixedHeight(58)
+        bar = QFrame(); bar.setObjectName("topbar"); bar.setFixedHeight(self.theme.px(58))
         h = QHBoxLayout(bar); h.setContentsMargins(18, 0, 18, 0); h.setSpacing(12)
         logo = QLabel(); logo.setPixmap(app_icon(self.theme.accent).pixmap(26, 26)); self.logo = logo
         h.addWidget(logo)
-        t = label("DSP4x4 Studio", "h1"); t.setStyleSheet("font-size:17px"); h.addWidget(t)
+        t = label("DSP4x4 Studio", "h1"); h.addWidget(t)
         self.chip_dev = label("● Recherche du DSP…", "chip"); h.addWidget(self.chip_dev)
         self.chip_preset = QPushButton("Preset —"); self.chip_preset.setToolTip("Aller aux presets")
         self.chip_preset.clicked.connect(lambda: self.go("presets")); h.addWidget(self.chip_preset)
@@ -202,7 +252,7 @@ class MainWindow(QMainWindow):
         self.vol = label("0.0 dB", "value")
         self.b_vmute = QPushButton("Mute"); self.b_vmute.setCheckable(True); self.b_vmute.setObjectName("mute")
         for b in (self.b_vdn, self.b_vup):
-            b.setFixedWidth(34)
+            b.setFixedWidth(self.theme.px(34))
         h.addWidget(self.b_vdn); h.addWidget(self.vol); h.addWidget(self.b_vup); h.addWidget(self.b_vmute)
         self.b_vdn.clicked.connect(lambda: self.master.nudge(-1))
         self.b_vup.clicked.connect(lambda: self.master.nudge(1))
@@ -210,7 +260,7 @@ class MainWindow(QMainWindow):
         h.addStretch()
         self.ab = QButtonGroup(self)
         for s in ("A", "B"):
-            b = QPushButton(s); b.setCheckable(True); b.setFixedWidth(40); b.setToolTip("Comparer deux réglages")
+            b = QPushButton(s); b.setCheckable(True); b.setFixedWidth(self.theme.px(40)); b.setToolTip("Comparer deux réglages")
             self.ab.addButton(b); h.addWidget(b)
             b.clicked.connect(lambda _, s=s: self.ctl.ab_switch(s))
             if s == "A":
@@ -269,10 +319,12 @@ class MainWindow(QMainWindow):
         self._publish_state()
         n = "Preset d'usine" if s == 0 else (self.names[s] if s < len(self.names) else "")
         self.chip_preset.setText(f"Preset  {slot_name(s)}  {n}")
+        self.pages["console"].banner_info(preset=f"{slot_name(s)} {n}".strip())
 
     def _master_ui(self, db, muted):
         self.vol.setText(f"{db:+.1f} dB")
         self.b_vmute.setChecked(muted)
+        self.pages["console"].banner_info(vol=db, muted=muted)
         self._refresh_timer.start()
 
     def _progress(self, n, total, text):
@@ -304,7 +356,15 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------- thème
     def set_theme(self, name):
-        self.theme = THEMES[name]
+        new = THEMES[name]
+        structural = (new.family, new.scale, new.nav, new.banner, new.font) != \
+                     (self.theme.family, self.theme.scale, self.theme.nav, self.theme.banner, self.theme.font)
+        if structural:
+            self.settings.setValue("theme", name)
+            self.toast("info", f"Application du style « {name} »…")
+            QTimer.singleShot(150, self.restart)
+            return
+        self.theme = new
         Themed.theme = self.theme
         self.settings.setValue("theme", name)
         QApplication.instance().setStyleSheet(qss(self.theme))
@@ -314,6 +374,12 @@ class MainWindow(QMainWindow):
         for w in self.findChildren(QWidget):
             w.update()
         self.refresh_all()
+
+    def restart(self):
+        args = sys.argv[1:] if getattr(sys, "frozen", False) else sys.argv
+        self.close()
+        QProcess.startDetached(sys.executable, args)
+        QApplication.instance().quit()
 
     # ------------------------------------------------------- intégrations
     def set_knob(self, on):
@@ -333,14 +399,32 @@ class MainWindow(QMainWindow):
             pass
         self._publish_state()
 
+    def _clip(self, ch, lv):
+        name = self.display_name(ch)
+        msg = f"Saturation sur {name} ({lv:+.1f} dBFS) : baisse le gain ou le niveau de la source."
+        self.toast("warn", msg)
+        if self.tray and self.settings.value("clip/windows", True, type=bool):
+            self.tray.showMessage("DSP4x4 Studio — saturation", msg, QSystemTrayIcon.Warning, 6000)
+        self.mqtt.publish_clip(True, name, lv)
+
     def _publish_state(self):
         self.mqtt.publish_state(self.master.db, self.master.muted, self.slot)
 
     def closeEvent(self, e):
         self.settings.setValue("geometry", self.saveGeometry())
+        self.pages["console"].band.stop_listen()
         self.knob.stop(); self.mqtt.stop()
+        if self.tray:
+            self.tray.hide()
         m = self.pages["measure"]
         if m.an:
             m.an.stop()
         self.ctl.shutdown()
         super().closeEvent(e)
+
+
+class _Root(QWidget):
+    """Fond de fenêtre peint selon le style (dégradés lumineux, joues bois…)."""
+    def paintEvent(self, _):
+        p = QPainter(self)
+        skins.paint_background(p, Themed.theme, self.width(), self.height())

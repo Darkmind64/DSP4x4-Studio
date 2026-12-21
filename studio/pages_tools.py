@@ -39,7 +39,11 @@ class PresetsPage(Page):
             d.mkdir(parents=True, exist_ok=True)
         self.names = [""] * 31
         v = QVBoxLayout(self); v.setContentsMargins(16, 16, 16, 16); v.setSpacing(14)
-        v.addWidget(label("Presets et sauvegardes", "h1"))
+        hd = QHBoxLayout(); hd.addWidget(label("Presets et sauvegardes", "h1")); hd.addStretch()
+        b_diff = QPushButton("Comparer deux réglages…"); b_pdf = QPushButton("Fiche d'installation PDF…")
+        hd.addWidget(b_diff); hd.addWidget(b_pdf)
+        b_diff.clicked.connect(self._diff); b_pdf.clicked.connect(self._pdf)
+        v.addLayout(hd)
         row = QHBoxLayout(); row.setSpacing(14)
         # --- mémoire du DSP
         dc = card(); dl = QVBoxLayout(dc); dl.setContentsMargins(16, 14, 16, 14)
@@ -146,6 +150,14 @@ class PresetsPage(Page):
         self.bak.clear()
         for f in sorted(self.bak_dir.glob("*.json"), reverse=True):
             it = QListWidgetItem(f.stem); it.setData(Qt.UserRole, str(f)); self.bak.addItem(it)
+
+    def _diff(self):
+        from .diff import DiffDialog
+        DiffDialog(self.win, self.lib_dir).exec()
+
+    def _pdf(self):
+        from .report import ReportDialog
+        ReportDialog(self.win, DOCS).exec()
 
     def _load(self):
         it = self.lib.currentItem()

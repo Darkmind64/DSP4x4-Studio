@@ -7,15 +7,15 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFileDialog, QGridLayout, QHBoxLayout, QMessageBox,
-                               QProgressBar, QPushButton, QSpinBox, QVBoxLayout)
+from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QMessageBox,
+                               QProgressBar, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from dsp4x4 import protocol as P
 from dsp4x4 import response as R
 
 from .eqgraph import EqGraph
 from .pages_main import Page
-from .widgets import card, label
+from .widgets import Themed, card, label
 
 try:
     import sounddevice as sd
@@ -142,6 +142,7 @@ class MeasurePage(Page):
     def __init__(self, ed, win):
         super().__init__(ed, win)
         self.an = Analyzer() if sd else None
+        self.sd = sd
         v = QVBoxLayout(self); v.setContentsMargins(16, 16, 16, 16); v.setSpacing(14)
         v.addWidget(label("Mesure et égalisation automatique", "h1"))
         row = QHBoxLayout(); row.setSpacing(14)
@@ -151,7 +152,7 @@ class MeasurePage(Page):
         gl.addLayout(hd)
         self.graph = EqGraph(); self.graph.db_range = 24; gl.addWidget(self.graph, 1)
         row.addWidget(gc, 1)
-        side = QVBoxLayout(); side.setSpacing(14)
+        side = QVBoxLayout(); side.setSpacing(14); side.setContentsMargins(0, 0, 6, 0)
         # générateur
         tc = card(); tl = QGridLayout(tc); tl.setContentsMargins(16, 14, 16, 14)
         tl.addWidget(label("Générateur du DSP", "title"), 0, 0, 1, 2)
@@ -180,29 +181,42 @@ class MeasurePage(Page):
         self.a_hi = QSpinBox(); self.a_hi.setRange(200, 20000); self.a_hi.setValue(8000); self.a_hi.setSuffix(" Hz")
         self.a_n = QSpinBox(); self.a_n.setRange(1, 7); self.a_n.setValue(5)
         self.a_boost = QDoubleSpinBox(); self.a_boost.setRange(0, 6); self.a_boost.setValue(3); self.a_boost.setSuffix(" dB max")
+        self.a_pos = QSpinBox(); self.a_pos.setRange(1, 9); self.a_pos.setValue(1)
+        self.a_pos.setToolTip("Nombre de positions du micro : les mesures sont moyennées (en énergie)\n"
+                              "pour corriger la pièce plutôt qu'un seul point.")
         for i, (t, w) in enumerate((("Sortie", self.a_out), ("Cible", self.a_target), ("De", self.a_lo), ("À", self.a_hi),
-                                    ("Bandes", self.a_n), ("Remontée", self.a_boost)), 1):
+                                    ("Bandes", self.a_n), ("Remontée", self.a_boost), ("Positions micro", self.a_pos)), 1):
             al.addWidget(label(t), i, 0); al.addWidget(w, i, 1)
         self.a_prog = QProgressBar(); self.a_prog.setRange(0, 100); self.a_prog.setValue(0)
         self.b_auto = QPushButton("Mesurer et corriger"); self.b_auto.setObjectName("primary")
-        al.addWidget(self.a_prog, 7, 0, 1, 2); al.addWidget(self.b_auto, 8, 0, 1, 2)
-        al.addWidget(label("La sortie est mise en solo, le bruit rose joue 6 s,\npuis les bandes libres sont réglées.", "muted"), 9, 0, 1, 2)
+        al.addWidget(self.a_prog, 8, 0, 1, 2); al.addWidget(self.b_auto, 9, 0, 1, 2)
+        al.addWidget(label("La sortie est mise en solo, le bruit rose joue 6 s par position,\npuis les bandes libres sont réglées.", "muted"), 10, 0, 1, 2)
         side.addWidget(ac)
+        lc = card(); ll = QVBoxLayout(lc); ll.setContentsMargins(16, 14, 16, 14)
+        ll.addWidget(label("Alignement automatique", "title"))
+        ll.addWidget(label("Délais et polarité de chaque sortie mesurés au micro.", "muted"))
+        self.b_align = QPushButton("Aligner les haut-parleurs…"); ll.addWidget(self.b_align)
+        side.addWidget(lc)
         side.addStretch()
-        row.addLayout(side)
+        holder = QWidget(); holder.setLayout(side)
+        sc = QScrollArea(); sc.setWidget(holder); sc.setWidgetResizable(True); sc.setFrameShape(QFrame.NoFrame)
+        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); sc.setFixedWidth(Themed.theme.px(400))
+        sc.viewport().setAutoFillBackground(False)
+        row.addWidget(sc)
         v.addLayout(row, 1)
         self.t_mode.activated.connect(self._tone)
         self.t_freq.activated.connect(self._tone)
         self.b_rta.toggled.connect(self._rta)
         b_cal.clicked.connect(self._cal)
         self.b_auto.clicked.connect(self._auto)
+        self.b_align.clicked.connect(self._align)
         self.a_out.currentIndexChanged.connect(self._out_changed)
         self.a_target.currentIndexChanged.connect(self._out_changed)
         self.timer = QTimer(self, interval=100, timeout=self._tick)
         self._fill_devices()
         self._auto_state = None
         if not sd:
-            self.b_rta.setEnabled(False); self.b_auto.setEnabled(False)
+            self.b_rta.setEnabled(False); self.b_auto.setEnabled(False); self.b_align.setEnabled(False)
             self.gt.setText("Analyseur indisponible (module sounddevice absent)")
 
     def _fill_devices(self):
@@ -294,18 +308,33 @@ class MeasurePage(Page):
         self.ctl.tone_active = True
         self.ctl.write(("tone",), "test_tone", 1, 17)
         self.an.reset()
-        self._auto_state = dict(out=out, free=free[: self.a_n.value()], t=0)
+        self._auto_state = dict(out=out, free=free[: self.a_n.value()], t=0, pos=1, npos=self.a_pos.value(), acc=None)
         self.b_auto.setEnabled(False)
 
     def _auto_step(self):
         st = self._auto_state
         st["t"] += 1
-        self.a_prog.setValue(min(100, st["t"] * 100 // 60))
+        done = (st["pos"] - 1) * 75 + st["t"]
+        self.a_prog.setValue(min(100, done * 100 // (75 * st["npos"])))
         if st["t"] < 15:
             if st["t"] == 14:
                 self.an.reset()          # on jette le début (stabilisation)
             return
         if st["t"] < 75:
+            return
+        p = 10 ** (self.an.spectrum_db() / 10)
+        st["acc"] = p if st["acc"] is None else st["acc"] + p
+        if st["pos"] < st["npos"]:
+            st["pos"] += 1
+            self._auto_state = None                    # pause pendant la question
+            self.ctl.write(("tone",), "test_tone", 0, 17)
+            QMessageBox.information(self, "Égalisation automatique",
+                                    f"Déplace le micro à la position {st['pos']} / {st['npos']}\n"
+                                    "(environ 30 à 60 cm autour de la position d'écoute), puis valide.")
+            self.ctl.write(("tone",), "test_tone", 1, 17)
+            st["t"] = 0
+            self.an.reset()
+            self._auto_state = st
             return
         self._auto_state = None
         self.ctl.tone_active = False
@@ -313,7 +342,7 @@ class MeasurePage(Page):
         self.ctl.write(("tone",), "test_tone", 0, 17)
         self.ctl.set_solo(None)
         self.b_auto.setEnabled(True)
-        db = self.an.spectrum_db()
+        db = 10 * np.log10(st["acc"] / st["npos"] + 1e-20)
         meas = smooth_fraction(self.an.freqs, db, 6)
         o = self.ctl.prog.outputs[st["out"]]
         target = TARGETS[self.a_target.currentText()](R.FREQS) + R.mag_db(
@@ -325,7 +354,12 @@ class MeasurePage(Page):
         self.a_prog.setValue(100)
         self.win.refresh_all()
         self._out_changed()
-        self.win.toast("ok", f"{len(bands)} correction(s) appliquée(s) sur {P.OUT_NAMES[st['out']]} (Ctrl+Z pour annuler)")
+        pos = f" ({st['npos']} positions moyennées)" if st["npos"] > 1 else ""
+        self.win.toast("ok", f"{len(bands)} correction(s) appliquée(s) sur {P.OUT_NAMES[st['out']]}{pos} (Ctrl+Z pour annuler)")
+
+    def _align(self):
+        from .align import AlignDialog
+        AlignDialog(self).exec()
 
     def refresh(self):
         for o in range(4):

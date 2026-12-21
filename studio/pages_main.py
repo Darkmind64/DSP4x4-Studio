@@ -5,12 +5,16 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
+import copy
+
 from dsp4x4 import protocol as P
+from dsp4x4.model import PeqBand
 
 from .edit import PAIR_NAMES, PAIRS, Editor
 from .eqgraph import EqGraph
 from .theme import BAND_COLORS, CHANNEL_COLORS
-from .widgets import ChannelStrip, CompCurve, Knob, Meter, card, label
+from .banners import TouchBanner, make_banner
+from .widgets import ChannelStrip, CompCurve, Knob, Meter, Themed, card, label
 
 CH_NAMES = P.IN_NAMES + P.OUT_NAMES
 
@@ -73,6 +77,16 @@ class BandPanel(QFrame):
         for k in (self.kf, self.kg, self.kq):
             row.addWidget(k)
         lay.addLayout(row)
+        ar = QHBoxLayout()
+        self.b_listen = QPushButton("Écouter cette bande"); self.b_listen.setCheckable(True); self.b_listen.setObjectName("small")
+        self.b_listen.setToolTip("Accentue fortement la bande (+10 dB, Q 4) et baisse la sortie de 10 dB :\n"
+                                 "tourne la fréquence pour trouver une résonance, puis « Couper ici ».")
+        self.b_cut = QPushButton("Couper ici (−6 dB)"); self.b_cut.setObjectName("small"); self.b_cut.setEnabled(False)
+        ar.addWidget(self.b_listen); ar.addWidget(self.b_cut)
+        lay.addLayout(ar)
+        self.aud = None             # (sortie, bande, fréquence) pendant l'écoute
+        self.b_listen.toggled.connect(self._listen)
+        self.b_cut.clicked.connect(self._cut_here)
         g = QGridLayout(); g.setHorizontalSpacing(8)
         g.addWidget(label("Type", "muted"), 0, 0)
         self.typ = QComboBox(); g.addWidget(self.typ, 0, 1)
@@ -81,11 +95,16 @@ class BandPanel(QFrame):
         self.rows = []
         for k in range(7):
             b = QPushButton(); b.setObjectName("small"); b.setCheckable(True)
-            b.setStyleSheet(f"QPushButton{{text-align:left; padding:5px 8px; font-family:'JetBrains Mono','Consolas'; font-weight:500}}"
+            b.setMinimumHeight(Themed.theme.px(24))
+            b.setStyleSheet(f"QPushButton{{text-align:left; padding:2px 8px; font-family:'{Themed.theme.mono}','JetBrains Mono','Consolas'; font-weight:500;"
+                            f"{'font-size:16px;' if Themed.theme.mono == 'VT323' else ''}}}"
                             f" QPushButton:checked{{border:1px solid {BAND_COLORS[k]}; background:transparent; color:{BAND_COLORS[k]}}}")
             b.clicked.connect(lambda _, k=k: self.page.pick_band(k))
             self.list.addWidget(b, k, 0); self.rows.append(b)
         lay.addLayout(self.list)
+        if Themed.theme.scale > 1:          # tactile : les bandes se choisissent directement sur la courbe
+            for b in self.rows:
+                b.hide()
         self.hint = label("Glisser un point sur la courbe · molette = Q · double-clic = 0 dB · clic droit = bypass", "muted")
         self.hint.setWordWrap(True)
         lay.addStretch()
@@ -98,7 +117,10 @@ class BandPanel(QFrame):
         self._busy = False
 
     def show_key(self, out, key):
+        if self.aud and (out, key) != self.aud[:2]:
+            self.stop_listen()
         self.out, self.key = out, key
+        self.b_listen.setEnabled(isinstance(key, int))
         o = self.page.ctl.prog.outputs[out]
         self._busy = True
         for k, (b, band) in enumerate(zip(self.rows, o.peq)):
@@ -129,8 +151,58 @@ class BandPanel(QFrame):
         self._busy = False
         self.update()
 
+    # ------------------------------------------------------ écoute d'une bande
+    def _listen(self, on):
+        if self._busy:
+            return
+        if not on:
+            self.stop_listen(); return
+        if not isinstance(self.key, int):
+            self.b_listen.setChecked(False); return
+        o = self.page.ctl.prog.outputs[self.out]
+        self.aud = (self.out, self.key, o.peq[self.key].freq)
+        self._write_aud()
+        low = P.db_to_gain(max(-59.5, P.gain_to_db(o.gain) - 10))
+        self.page.ctl.write(("gain", 4 + self.out), "set_gain", 4 + self.out, low)
+        self.kg.setEnabled(False); self.kq.setEnabled(False); self.b_cut.setEnabled(True)
+        self.page.win.toast("info", "Écoute : la bande est accentuée de 10 dB, la sortie baissée de 10 dB")
+
+    def _write_aud(self):
+        out, band, freq = self.aud
+        self.page.ctl.write(("peq", out, band), "set_peq", out, band,
+                            PeqBand(gain=P.db_to_peq_gain(10), freq=freq, q=P.q_to_idx(4.0), type=0, bypass=False))
+
+    def stop_listen(self):
+        if not self.aud:
+            return
+        out, band, _ = self.aud
+        self.aud = None
+        o = self.page.ctl.prog.outputs[out]
+        self.page.ctl.write(("peq", out, band), "set_peq", out, band, copy.copy(o.peq[band]))
+        self.page.ctl.write(("gain", 4 + out), "set_gain", 4 + out, o.gain)
+        self._busy = True
+        self.b_listen.setChecked(False)
+        self._busy = False
+        self.b_cut.setEnabled(False)
+        if out == self.out and band == self.key:
+            self.kf.setValue(o.peq[band].freq)
+            self.kg.setEnabled(o.peq[band].type in (0, 1, 2)); self.kq.setEnabled(True)
+
+    def _cut_here(self):
+        if not self.aud:
+            return
+        out, band, freq = self.aud
+        self.stop_listen()
+        self.page.ed.peq(out, band, type=0, freq=freq, gain=P.db_to_peq_gain(-6), q=P.q_to_idx(4.0), bypass=False)
+        self.page.after_edit(band)
+        self.show_key(out, band)
+
     def _set(self, **kw):
         if self._busy:
+            return
+        if self.aud and "freq" in kw:               # pendant l'écoute, la fréquence balaie sans toucher au réglage
+            self.aud = (self.aud[0], self.aud[1], kw["freq"])
+            self._write_aud()
             return
         ed = self.page.ed
         if isinstance(self.key, int):
@@ -165,6 +237,13 @@ class ConsolePage(Page):
         self.sel_out = 0
         self.sel_ch = 4
         v = QVBoxLayout(self); v.setContentsMargins(16, 16, 16, 16); v.setSpacing(14)
+        self.banner = make_banner(Themed.theme.banner)
+        if self.banner:
+            v.addWidget(self.banner)
+            if isinstance(self.banner, TouchBanner):
+                self.banner.nudge.connect(lambda d: self.win.master.nudge(int(d)))
+                self.banner.setDb.connect(lambda db: self.win.master.set_db(db))
+                self.banner.muteToggled.connect(lambda: self.win.master.toggle_mute())
         top = QHBoxLayout(); top.setSpacing(14)
         gcard = card(); gl = QVBoxLayout(gcard); gl.setContentsMargins(14, 12, 14, 10)
         head = QHBoxLayout()
@@ -179,7 +258,7 @@ class ConsolePage(Page):
         gl.addLayout(head)
         self.graph = EqGraph(); gl.addWidget(self.graph, 1)
         top.addWidget(gcard, 1)
-        self.band = BandPanel(self); self.band.setFixedWidth(300)
+        self.band = BandPanel(self); self.band.setFixedWidth(Themed.theme.px(300))
         top.addWidget(self.band)
         v.addLayout(top, 11)
         scard = card(); sl = QHBoxLayout(scard); sl.setContentsMargins(14, 12, 14, 12); sl.setSpacing(10)
@@ -205,6 +284,7 @@ class ConsolePage(Page):
         self.b_eqbyp.toggled.connect(lambda on: self._busy or (self.ed.eq_bypass(self.sel_out, on), self.graph.update()))
         self._busy = False
         self.ctl.meters.connect(self._meters)
+        self.ctl.programChanged.connect(lambda _p: self.band.stop_listen())
 
     def _graph_edit(self, key):
         o = self.ctl.prog.outputs[self.sel_out]
@@ -254,6 +334,15 @@ class ConsolePage(Page):
     def _meters(self, levels):
         for s, lv in zip(self.strips, levels):
             s.meter.set_level(lv)
+        if self.banner:
+            self.banner.set_levels(levels)
+
+    def leave(self):
+        self.band.stop_listen()
+
+    def banner_info(self, **kw):
+        if self.banner and hasattr(self.banner, "set_info"):
+            self.banner.set_info(**kw)
 
     def _subtitle(self):
         o = self.ctl.prog.outputs[self.sel_out]
@@ -324,6 +413,8 @@ class OutputsPage(Page):
         bar.addWidget(label("Nom", "muted")); bar.addWidget(self.name)
         self.link = QCheckBox("Lier en stéréo"); bar.addWidget(self.link)
         bar.addStretch()
+        b_rew = QPushButton("Importer filtres REW…"); bar.addWidget(b_rew)
+        b_rew.clicked.connect(self._rew)
         v.addLayout(bar)
         grid = QGridLayout(); grid.setSpacing(14)
         # crossover
@@ -435,6 +526,10 @@ class OutputsPage(Page):
         else:
             self.ed.lpf(self.out, freq=o.lpf_freq)
         self.refresh()
+
+    def _rew(self):
+        from .rew import RewDialog
+        RewDialog(self.win, self.sel.checkedId()).exec()
 
     def set_out(self, k):
         self.out = k
