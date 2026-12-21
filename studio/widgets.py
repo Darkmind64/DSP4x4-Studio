@@ -33,6 +33,31 @@ def label(text="", name="", parent=None) -> QLabel:
     return l
 
 
+class ElidedLabel(QLabel):
+    """Libellé d'une ligne qui se raccourcit avec « … » au lieu d'imposer sa largeur (texte complet en info-bulle)."""
+    def __init__(self, text="", parent=None):
+        super().__init__(parent)
+        self._full = ""
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setText(text)
+
+    def setText(self, text):
+        self._full = text
+        self.setToolTip(text)
+        self._elide()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._elide()
+
+    def _elide(self):
+        QLabel.setText(self, self.fontMetrics().elidedText(self._full, Qt.ElideRight, max(0, self.width() - 2)))
+
+    def text(self):
+        return self._full
+
+
 # ------------------------------------------------------------------- Knob
 class Knob(QWidget):
     """Bouton rotatif sur valeurs brutes entières. Glisser verticalement, molette, double-clic = défaut,
@@ -353,7 +378,7 @@ class NavButton(QPushButton):
         self.dock = dock
         self.setCheckable(True)
         sc = Themed.theme.scale if Themed.theme else 1
-        self.setFixedSize(int(96 * sc), int(62 * sc)) if dock else self.setFixedSize(68, 60)
+        self.setFixedSize(int(96 * sc), int(54 * sc)) if dock else self.setFixedSize(68, 60)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip(text)
         self.setStyleSheet("QPushButton{border:0;background:transparent;} QPushButton:checked{background:transparent;}")

@@ -14,7 +14,7 @@ from .edit import PAIR_NAMES, PAIRS, Editor
 from .eqgraph import EqGraph
 from .theme import BAND_COLORS, CHANNEL_COLORS
 from .banners import TouchBanner, make_banner
-from .widgets import ChannelStrip, CompCurve, Knob, Meter, Themed, card, label
+from .widgets import ElidedLabel, ChannelStrip, CompCurve, Knob, Meter, Themed, card, label
 
 CH_NAMES = P.IN_NAMES + P.OUT_NAMES
 
@@ -91,11 +91,11 @@ class BandPanel(QFrame):
         g.addWidget(label("Type", "muted"), 0, 0)
         self.typ = QComboBox(); g.addWidget(self.typ, 0, 1)
         lay.addLayout(g)
-        self.list = QGridLayout(); self.list.setHorizontalSpacing(6); self.list.setVerticalSpacing(4)
+        self.list = QGridLayout(); self.list.setHorizontalSpacing(6); self.list.setVerticalSpacing(2)
         self.rows = []
         for k in range(7):
             b = QPushButton(); b.setObjectName("small"); b.setCheckable(True)
-            b.setMinimumHeight(Themed.theme.px(24))
+            b.setMinimumHeight(Themed.theme.px(22))
             b.setStyleSheet(f"QPushButton{{text-align:left; padding:2px 8px; font-family:'{Themed.theme.mono}','JetBrains Mono','Consolas'; font-weight:500;"
                             f"{'font-size:16px;' if Themed.theme.mono == 'VT323' else ''}}}"
                             f" QPushButton:checked{{border:1px solid {BAND_COLORS[k]}; background:transparent; color:{BAND_COLORS[k]}}}")
@@ -107,6 +107,7 @@ class BandPanel(QFrame):
                 b.hide()
         self.hint = label("Glisser un point sur la courbe · molette = Q · double-clic = 0 dB · clic droit = bypass", "muted")
         self.hint.setWordWrap(True)
+        self.hint.setVisible(Themed.theme.banner == "none")     # place comptée quand un bandeau occupe le haut
         lay.addStretch()
         lay.addWidget(self.hint)
         self.kf.valueChanged.connect(lambda v: self._set(freq=v))
@@ -150,6 +151,13 @@ class BandPanel(QFrame):
             self.byp.setChecked(t == 0)
         self._busy = False
         self.update()
+
+    def set_compact(self, on: bool):
+        """Fenêtre basse : la liste des 7 bandes et l'aide sont masquées (les bandes restent sur la courbe)."""
+        tactile = Themed.theme.scale > 1
+        for b in self.rows:
+            b.setVisible(not on and not tactile)
+        self.hint.setVisible(not on and Themed.theme.banner == "none")
 
     # ------------------------------------------------------ écoute d'une bande
     def _listen(self, on):
@@ -236,7 +244,7 @@ class ConsolePage(Page):
         super().__init__(ed, win)
         self.sel_out = 0
         self.sel_ch = 4
-        v = QVBoxLayout(self); v.setContentsMargins(16, 16, 16, 16); v.setSpacing(14)
+        v = QVBoxLayout(self); v.setContentsMargins(14, 12, 14, 12); v.setSpacing(12)
         self.banner = make_banner(Themed.theme.banner)
         if self.banner:
             v.addWidget(self.banner)
@@ -248,7 +256,7 @@ class ConsolePage(Page):
         gcard = card(); gl = QVBoxLayout(gcard); gl.setContentsMargins(14, 12, 14, 10)
         head = QHBoxLayout()
         self.gtitle = label("Out1 · Égaliseur & crossover", "title"); head.addWidget(self.gtitle)
-        self.gsub = label("", "muted"); head.addWidget(self.gsub); head.addStretch()
+        self.gsub = ElidedLabel(); self.gsub.setObjectName("muted"); head.addWidget(self.gsub, 1)
         self.b_phase = QPushButton("Phase"); self.b_phase.setCheckable(True); self.b_phase.setObjectName("small")
         self.b_all = QPushButton("Toutes les sorties"); self.b_all.setCheckable(True); self.b_all.setObjectName("small")
         self.b_sum = QPushButton("Somme"); self.b_sum.setCheckable(True); self.b_sum.setObjectName("small")
@@ -256,7 +264,7 @@ class ConsolePage(Page):
         for b in (self.b_eqbyp, self.b_phase, self.b_all, self.b_sum):
             head.addWidget(b)
         gl.addLayout(head)
-        self.graph = EqGraph(); gl.addWidget(self.graph, 1)
+        self.graph = EqGraph(); self.graph.setMinimumHeight(160); gl.addWidget(self.graph, 1)
         top.addWidget(gcard, 1)
         self.band = BandPanel(self); self.band.setFixedWidth(Themed.theme.px(300))
         top.addWidget(self.band)
@@ -405,7 +413,7 @@ class OutputsPage(Page):
     def __init__(self, ed, win):
         super().__init__(ed, win)
         self.out = 0
-        v = QVBoxLayout(self); v.setContentsMargins(16, 16, 16, 16); v.setSpacing(14)
+        v = QVBoxLayout(self); v.setContentsMargins(14, 12, 14, 12); v.setSpacing(12)
         bar = QHBoxLayout()
         self.sel = QButtonGroup(self)
         for k in range(4):
@@ -420,7 +428,7 @@ class OutputsPage(Page):
         b_rew = QPushButton("Importer filtres REW…"); bar.addWidget(b_rew)
         b_rew.clicked.connect(self._rew)
         v.addLayout(bar)
-        grid = QGridLayout(); grid.setSpacing(14)
+        grid = QGridLayout(); grid.setSpacing(10)
         # crossover
         xo = card(); xl = QVBoxLayout(xo); xl.setContentsMargins(16, 14, 16, 14)
         xl.addWidget(label("Crossover", "title"))
@@ -437,7 +445,7 @@ class OutputsPage(Page):
         # dynamique
         dy = card(); dl = QVBoxLayout(dy); dl.setContentsMargins(16, 14, 16, 14)
         dh = QHBoxLayout(); dh.addWidget(label("Compresseur / limiteur", "title")); dh.addStretch()
-        self.lim_badge = label("", "chip"); self.lim_badge.setFixedHeight(26); dh.addWidget(self.lim_badge)
+        self.lim_badge = label("", "chip"); self.lim_badge.setFixedHeight(Themed.theme.px(26)); dh.addWidget(self.lim_badge)
         dl.addLayout(dh)
         dr = QHBoxLayout()
         self.k_thr = Knob("Seuil", 0, P.THR_COMP_MAX, 220, FMT_THR, default=220, parse=parse_db(lambda d: P.db_to_thr(d, True)))
@@ -493,7 +501,7 @@ class OutputsPage(Page):
         gh = QHBoxLayout(); gh.addWidget(label("Réponse de la sortie", "title")); gh.addStretch()
         gh.addWidget(label("Les points se déplacent aussi ici · l'EQ détaillé est dans la Console", "muted"))
         gl.addLayout(gh)
-        self.graph = EqGraph(); self.graph.setMinimumHeight(200); gl.addWidget(self.graph, 1)
+        self.graph = EqGraph(); self.graph.setMinimumHeight(100); gl.addWidget(self.graph, 1)
         v.addWidget(gc, 1)
         self.graph.bandEdited.connect(self._graph_edit)
         self._busy = False
@@ -589,7 +597,7 @@ class OutputsPage(Page):
 class InputsPage(Page):
     def __init__(self, ed, win):
         super().__init__(ed, win)
-        v = QVBoxLayout(self); v.setContentsMargins(16, 16, 16, 16); v.setSpacing(14)
+        v = QVBoxLayout(self); v.setContentsMargins(14, 12, 14, 12); v.setSpacing(12)
         v.addWidget(label("Entrées · noise gate et niveau", "h1"))
         row = QHBoxLayout(); row.setSpacing(14)
         self.cols = []
@@ -662,7 +670,7 @@ class InputsPage(Page):
 class RoutingPage(Page):
     def __init__(self, ed, win):
         super().__init__(ed, win)
-        v = QVBoxLayout(self); v.setContentsMargins(16, 16, 16, 16); v.setSpacing(14)
+        v = QVBoxLayout(self); v.setContentsMargins(14, 12, 14, 12); v.setSpacing(12)
         v.addWidget(label("Routage, liaisons stéréo et copie", "h1"))
         row = QHBoxLayout(); row.setSpacing(14)
         mc = card(); ml = QVBoxLayout(mc); ml.setContentsMargins(16, 14, 16, 14)

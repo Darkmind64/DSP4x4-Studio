@@ -6,8 +6,8 @@ import sys
 from PySide6.QtCore import QProcess, QRectF, QSettings, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QAction, QColor, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout,
-                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QProgressBar, QPushButton,
-                               QSpinBox, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
+                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QProgressBar, QPushButton, QScrollArea,
+                               QSizePolicy, QSpinBox, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from dsp4x4 import protocol as P
 
@@ -28,6 +28,11 @@ from .widgets import NavButton, Themed, card, label
 SETTINGS = ("AAMI", "DSP4x4 Studio")      # remplacé par les tests (réglages isolés)
 
 
+def wrapped(l):
+    l.setWordWrap(True)
+    return l
+
+
 def app_icon(accent="#3DD6F5") -> QIcon:
     pm = QPixmap(128, 128); pm.fill(Qt.transparent)
     p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
@@ -42,7 +47,8 @@ class SettingsPage(Page):
     def __init__(self, ed, win):
         super().__init__(ed, win)
         s = win.settings
-        v = QVBoxLayout(self); v.setContentsMargins(16, 16, 16, 16); v.setSpacing(14)
+        v = QVBoxLayout(self); v.setContentsMargins(14, 12, 14, 12); v.setSpacing(12)
+        v.setSpacing(8)
         v.addWidget(label("Réglages", "h1"))
         row = QHBoxLayout(); row.setSpacing(14)
         # thèmes
@@ -65,21 +71,22 @@ class SettingsPage(Page):
                 b.setChecked(True)
             b.clicked.connect(lambda _, n=name: win.set_theme(n))
         tl.addStretch()
-        row.addWidget(tc)
+        row.addWidget(tc, 0, Qt.AlignTop)
+        right = QGridLayout(); right.setSpacing(14); row.addLayout(right, 1)
         # bouton USB + volume
         kc = card(); kl = QGridLayout(kc); kl.setContentsMargins(16, 14, 16, 14)
         kl.addWidget(label("Volume général et bouton USB", "title"), 0, 0, 1, 2)
-        kl.addWidget(label("Le volume général décale ensemble les 4 sorties\n(l'équilibre entre elles est conservé).", "muted"), 1, 0, 1, 2)
-        self.k_on = QCheckBox("Piloter avec le bouton USB (encodeur + clic = mute)")
+        kl.addWidget(wrapped(label("Le volume général décale ensemble les 4 sorties (l'équilibre entre elles est conservé).", "muted")), 1, 0, 1, 2)
+        self.k_on = QCheckBox("Piloter avec le bouton USB"); self.k_on.setToolTip("Encodeur = volume, clic = mute")
         self.k_on.setChecked(s.value("knob/enabled", True, type=bool))
         self.step = QDoubleSpinBox(); self.step.setRange(0.5, 6); self.step.setSingleStep(0.5); self.step.setSuffix(" dB par cran")
         self.step.setValue(win.master.step)
         self.k_status = label("", "muted")
         kl.addWidget(self.k_on, 2, 0, 1, 2); kl.addWidget(label("Pas"), 3, 0); kl.addWidget(self.step, 3, 1)
         kl.addWidget(self.k_status, 4, 0, 1, 2)
-        kl.addWidget(label("Windows réagit aussi aux touches volume du bouton : si besoin,\nreprogramme-le sur d'autres touches avec son logiciel.", "muted"), 5, 0, 1, 2)
+        kl.addWidget(wrapped(label("Windows réagit aussi aux touches volume du bouton : si besoin, reprogramme-le sur d'autres touches avec son logiciel.", "muted")), 5, 0, 1, 2)
         kl.setRowStretch(6, 1)
-        row.addWidget(kc, 1)
+        right.addWidget(kc, 0, 0)
         # MQTT
         mc = card(); ml = QGridLayout(mc); ml.setContentsMargins(16, 14, 16, 14)
         ml.addWidget(label("Home Assistant (MQTT)", "title"), 0, 0, 1, 2)
@@ -93,9 +100,9 @@ class SettingsPage(Page):
         ml.addWidget(self.m_on, 1, 0, 1, 2)
         b = QPushButton("Connecter"); b.setObjectName("primary"); ml.addWidget(b, 6, 0, 1, 2)
         self.m_status = label("", "muted"); ml.addWidget(self.m_status, 7, 0, 1, 2)
-        ml.addWidget(label("Entités créées : Volume (dB), Mute, Preset, Saturation,\nLimiteur actif, Signal présent (coupé après 60 s de silence).", "muted"), 8, 0, 1, 2)
+        ml.addWidget(wrapped(label("Entités créées : Volume (dB), Mute, Preset, Saturation, Limiteur actif, Signal présent (coupé après 60 s de silence).", "muted")), 8, 0, 1, 2)
         ml.setRowStretch(9, 1)
-        row.addWidget(mc, 1)
+        right.addWidget(mc, 0, 1)
         # alertes
         ac = card(); al = QGridLayout(ac); al.setContentsMargins(16, 14, 16, 14)
         al.addWidget(label("Alerte saturation", "title"), 0, 0, 1, 2)
@@ -105,14 +112,13 @@ class SettingsPage(Page):
         self.c_win = QCheckBox("Notification Windows"); self.c_win.setChecked(s.value("clip/windows", True, type=bool))
         al.addWidget(self.c_on, 1, 0, 1, 2); al.addWidget(label("Seuil"), 2, 0); al.addWidget(self.c_thr, 2, 1)
         al.addWidget(self.c_win, 3, 0, 1, 2)
-        al.addWidget(label("Alerte aussi Home Assistant (capteur\n« Saturation » + évènement) si MQTT est actif.", "muted"), 4, 0, 1, 2)
+        al.addWidget(wrapped(label("Alerte aussi Home Assistant (capteur « Saturation » + évènement) si MQTT est actif.", "muted")), 4, 0, 1, 2)
         al.setRowStretch(5, 1)
-        row.addWidget(ac, 1)
+        right.addWidget(ac, 1, 0)
         self.c_on.toggled.connect(lambda on: (setattr(win.clip, "enabled", on), s.setValue("clip/enabled", on)))
         self.c_thr.valueChanged.connect(lambda x: (setattr(win.clip, "threshold", x), s.setValue("clip/threshold", x)))
         self.c_win.toggled.connect(lambda on: s.setValue("clip/windows", on))
         v.addLayout(row)
-        row2 = QHBoxLayout(); row2.setSpacing(14)
         uc = card(); ul = QGridLayout(uc); ul.setContentsMargins(16, 14, 16, 14)
         ul.addWidget(label("Mises à jour", "title"), 0, 0, 1, 3)
         self.u_auto = QCheckBox("Vérifier au démarrage (une fois par jour)"); self.u_auto.setChecked(win.updater.enabled)
@@ -129,8 +135,8 @@ class SettingsPage(Page):
         ll.addWidget(label("En cas d'erreur, un rapport est enregistré automatiquement.", "muted"), 1, 0, 1, 2)
         b_log = QPushButton("Ouvrir le dossier des journaux"); ll.addWidget(b_log, 2, 0)
         b_log.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(crash.log_dir()))))
-        row2.addWidget(uc, 1); row2.addWidget(lc, 1); row2.addStretch(1)
-        v.addLayout(row2)
+        right.addWidget(uc, 1, 1); right.addWidget(lc, 2, 0, 1, 2)
+        right.setColumnStretch(0, 1); right.setColumnStretch(1, 1)
         v.addWidget(label(f"DSP4x4 Studio {__version__} · protocole décodé le 21/12/2026 · Davy Eprinchard A.A.M.I", "muted"))
         v.addStretch()
         self.k_on.toggled.connect(win.set_knob)
@@ -203,7 +209,7 @@ class MainWindow(QMainWindow):
             sl.addStretch()
             body.addWidget(self.stack, 1)
             outer.addLayout(body, 1)
-            wrap = QHBoxLayout(); m = 14 if self.theme.material == "glass" else 0
+            wrap = QHBoxLayout(); m = 10 if self.theme.material == "glass" else 0
             wrap.setContentsMargins(m, 0, m, m); wrap.addWidget(side); outer.addLayout(wrap)
         else:
             body.addWidget(side); body.addWidget(self.stack, 1)
@@ -268,7 +274,12 @@ class MainWindow(QMainWindow):
         lay.addWidget(b, 0, Qt.AlignVCenter if dock else Qt.AlignHCenter)
         b.clicked.connect(lambda _, k=key: self.go(k))
         self.pages[key] = page
-        self.stack.addWidget(page)
+        # chaque page dans une zone défilante : si la fenêtre est plus petite que ce que la page demande,
+        # elle défile au lieu d'être écrasée (éléments qui se chevauchent ou disparaissent)
+        sc = QScrollArea(); sc.setWidget(page); sc.setWidgetResizable(True); sc.setFrameShape(QFrame.NoFrame)
+        sc.viewport().setAutoFillBackground(False); sc.setStyleSheet("QScrollArea{background:transparent}")
+        sc.setObjectName("pagescroll"); page._scroll = sc
+        self.stack.addWidget(sc)
         page._nav = b
 
     def _topbar(self):
@@ -276,14 +287,17 @@ class MainWindow(QMainWindow):
         h = QHBoxLayout(bar); h.setContentsMargins(18, 0, 18, 0); h.setSpacing(12)
         logo = QLabel(); logo.setPixmap(app_icon(self.theme.accent).pixmap(26, 26)); self.logo = logo
         h.addWidget(logo)
-        t = label("DSP4x4 Studio", "h1"); h.addWidget(t)
+        t = label("DSP4x4 Studio", "h1"); h.addWidget(t); self.title_lbl = t
+        self.topbar = bar
         self.chip_dev = label("● Recherche du DSP…", "chip"); h.addWidget(self.chip_dev)
         self.chip_sig = label("♪ signal", "chip"); self.chip_sig.setToolTip("Le DSP reçoit un signal audio")
         self.chip_sig.setVisible(False); h.addWidget(self.chip_sig)
+        for c in (self.chip_dev, self.chip_sig):
+            c.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self.chip_preset = QPushButton("Preset —"); self.chip_preset.setToolTip("Aller aux presets")
         self.chip_preset.clicked.connect(lambda: self.go("presets")); h.addWidget(self.chip_preset)
         h.addSpacing(10)
-        h.addWidget(label("Volume", "muted"))
+        self.vol_lbl = label("Volume", "muted"); h.addWidget(self.vol_lbl)
         self.b_vdn = QPushButton("−"); self.b_vup = QPushButton("+")
         self.vol = label("0.0 dB", "value")
         self.b_vmute = QPushButton("Mute"); self.b_vmute.setCheckable(True); self.b_vmute.setObjectName("mute")
@@ -305,18 +319,60 @@ class MainWindow(QMainWindow):
         self.b_redo = QPushButton("Rétablir"); self.b_redo.setEnabled(False); self.b_redo.clicked.connect(self.ctl.redo)
         h.addWidget(self.b_undo); h.addWidget(self.b_redo)
         b = QPushButton("Enregistrer dans le DSP"); b.setObjectName("primary"); b.clicked.connect(self._store_dialog)
-        h.addWidget(b)
+        b.setToolTip("Enregistrer le réglage dans un emplacement du DSP (Ctrl+S)")
+        h.addWidget(b); self.b_store = b
+        self._compact = -1
         return bar
+
+    def _fit_topbar(self):
+        """Barre du haut adaptative : on raccourcit progressivement les libellés si la fenêtre est étroite."""
+        if not hasattr(self, "b_store"):
+            return
+        avail = self.width()
+        for lvl in range(5):
+            self._apply_compact(lvl)
+            if self.topbar.layout().sizeHint().width() <= avail or lvl == 4:
+                break
+
+    def _apply_compact(self, lvl):
+        if lvl == self._compact:
+            return
+        self._compact = lvl
+        self.title_lbl.setVisible(lvl < 1)
+        self.vol_lbl.setVisible(lvl < 2)
+        self.b_store.setText("Enregistrer dans le DSP" if lvl < 2 else "Enregistrer")
+        self.b_undo.setText("Annuler" if lvl < 3 else "↶"); self.b_redo.setText("Rétablir" if lvl < 3 else "↷")
+        self.b_undo.setToolTip("Annuler (Ctrl+Z)"); self.b_redo.setToolTip("Rétablir (Ctrl+Y)")
+        self._slot(self.slot) if hasattr(self, "names") else None
+        self._conn_text()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._fit_topbar()
+        QTimer.singleShot(0, self._fit_pages)
+
+    def _fit_pages(self):
+        """Console : sur un écran bas, on replie la liste des bandes plutôt que de faire défiler la page."""
+        con = self.pages.get("console") if hasattr(self, "pages") else None
+        if not con:
+            return
+        vp = con._scroll.viewport().height()
+        con.band.set_compact(False)
+        need = max(con.minimumSizeHint().height(), con.heightForWidth(con._scroll.viewport().width()))
+        if need > vp:
+            con.band.set_compact(True)
 
     # -------------------------------------------------------------- navigation
     def go(self, key, arg=None):
-        cur = self.stack.currentWidget()
+        cur = self.stack.currentWidget().widget()
         if hasattr(cur, "leave"):
             cur.leave()
         page = self.pages[key]
         page._nav.setChecked(True)
-        self.stack.setCurrentWidget(page)
+        self.stack.setCurrentWidget(page._scroll)
         page.refresh()
+        if key == "console":
+            self._fit_pages()
         if key == "inputs" and arg is not None:
             page.focus(arg)
 
@@ -324,7 +380,7 @@ class MainWindow(QMainWindow):
         self._refresh_current()
 
     def _refresh_current(self):
-        self.stack.currentWidget().refresh()
+        self.stack.currentWidget().widget().refresh()
 
     def _param(self, what):
         self._refresh_timer.start()
@@ -352,10 +408,21 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ état
     def _conn(self, ok, info):
-        col = self.theme.ok if ok else self.theme.danger
-        self.chip_dev.setText(f"<span style='color:{col}'>●</span> " + (f"{info} · USB" if ok else "DSP non connecté"))
+        self._conn_state = (ok, info)
+        self._conn_text()
         if ok:
             self.toast("ok", f"Connecté à {info}")
+
+    def _conn_text(self):
+        st = getattr(self, "_conn_state", None)
+        if st is None:
+            return
+        ok, info = st
+        col = self.theme.ok if ok else self.theme.danger
+        short = getattr(self, "_compact", 0) >= 3
+        txt = (("USB" if short else f"{info} · USB") if ok else ("Absent" if short else "DSP non connecté"))
+        self.chip_dev.setText(f"<span style='color:{col}'>●</span> " + txt)
+        self.chip_dev.setToolTip(f"{info} · USB" if ok else "DSP non connecté")
 
     def _names(self, names):
         self.names = names
@@ -365,7 +432,9 @@ class MainWindow(QMainWindow):
         self.slot = s
         self._publish_state()
         n = "Preset d'usine" if s == 0 else (self.names[s] if s < len(self.names) else "")
-        self.chip_preset.setText(f"Preset  {slot_name(s)}  {n}")
+        lvl = getattr(self, "_compact", 0)
+        self.chip_preset.setText(f"{slot_name(s)}" if lvl >= 4 else (f"{slot_name(s)}  {n}" if lvl >= 2 else f"Preset  {slot_name(s)}  {n}"))
+        self.chip_preset.setToolTip(f"Preset {slot_name(s)} {n} — aller aux presets")
         self.pages["console"].banner_info(preset=f"{slot_name(s)} {n}".strip())
 
     def _master_ui(self, db, muted):

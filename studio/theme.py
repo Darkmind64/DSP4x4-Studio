@@ -122,7 +122,28 @@ def load_fonts() -> None:
                 QFontDatabase.addApplicationFont(os.path.join(d, f))
 
 
+def _arrows(t: Theme) -> dict[str, str]:
+    """Petites flèches (listes déroulantes, compteurs) dessinées à la couleur du thème, en fichiers PNG."""
+    import tempfile
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QPainter, QPixmap, QPolygonF
+    d = os.path.join(tempfile.gettempdir(), "dsp4x4studio-arrows")
+    os.makedirs(d, exist_ok=True)
+    col = t.c("muted")
+    out = {}
+    for name, pts in (("down", [(2, 4), (10, 4), (6, 9)]), ("up", [(2, 9), (10, 9), (6, 4)])):
+        f = os.path.join(d, f"{name}_{col.name()[1:]}.png").replace("\\", "/")
+        if not os.path.exists(f):
+            pm = QPixmap(12, 12); pm.fill(Qt.transparent)
+            p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing); p.setPen(Qt.NoPen); p.setBrush(col)
+            p.drawPolygon(QPolygonF([QPointF(x, y) for x, y in pts])); p.end()
+            pm.save(f)
+        out[name] = f
+    return out
+
+
 def qss(t: Theme) -> str:
+    ar = _arrows(t)
     s = t.scale
     fs = lambda v: f"{v * s:.0f}px"   # noqa: E731
     r, r2 = t.radius, max(3, t.radius - 4)
@@ -155,7 +176,7 @@ QFrame#strip {{ background: #FFFFFF; border: 0; border-radius: {r}px; }}
 QFrame#dock {{ background: #FFFFFF; border-top: 1px solid {t.border}; }}
 QPushButton {{ border: 0; border-radius: 16px; padding: 10px 18px; font-weight: 800; }}
 QPushButton#small {{ padding: 6px 12px; }}
-QFrame#topbar QPushButton {{ padding: 6px 4px; }}
+QFrame#topbar QPushButton {{ padding: 6px 10px; }}
 QPushButton#big {{ font-size: 30px; font-weight: 800; padding: 0; }}
 """
     elif t.material == "brushed":
@@ -198,6 +219,12 @@ QPushButton#small {{ padding: {s * 3:.0f}px {s * 8:.0f}px; font-size: {fs(11)}; 
 QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QTextEdit {{ background: {t.panel2}; border: 1px solid {t.border};
     border-radius: {r2}px; padding: 5px 8px; }}
 QComboBox:focus, QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {{ border-color: {t.accent}; }}
+QComboBox::drop-down {{ border: 0; width: 24px; }}
+QComboBox::down-arrow {{ image: url({ar["down"]}); width: 12px; height: 12px; }}
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{ border: 0; background: transparent; width: 18px; }}
+QAbstractSpinBox::up-arrow {{ image: url({ar["up"]}); width: 10px; height: 10px; }}
+QAbstractSpinBox::down-arrow {{ image: url({ar["down"]}); width: 10px; height: 10px; }}
+QDateEdit::drop-down {{ border: 0; width: 22px; }}
 QComboBox QAbstractItemView {{ background: {"#FFFFFF" if not t.dark else "#1A1D24"}; border: 1px solid {t.border};
     selection-background-color: {t.accent}; selection-color: {t.accent_text}; }}
 QCheckBox::indicator {{ width: {fs(16)}; height: {fs(16)}; border-radius: 4px; border: 1px solid {t.border}; background: {t.panel2}; }}

@@ -21,7 +21,7 @@ class VuBridge(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedHeight(130)
+        self.setFixedHeight(104)
         self.vals = [-60.0] * 4
         self.names = list(self.NAMES)
 
@@ -79,7 +79,7 @@ class VuBridge(QWidget):
 class VfdBanner(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedHeight(96)
+        self.setFixedHeight(82)
         self.preset, self.vol, self.muted = "—", 0.0, False
         self.levels = [-120.0] * 8
 
@@ -110,10 +110,10 @@ class VfdBanner(QWidget):
             p.setPen(glow); p.drawText(rect.translated(0.8, 0.8), align, s)
             p.setPen(col); p.drawText(rect, align, s)
         txt(QRectF(r.left() + 16, r.top() + 6, 160, 22), "PRESET", 18, col=t.c("muted"))
-        txt(QRectF(r.left() + 16, r.top() + 26, 360, 56), self.preset.upper(), 46)
+        txt(QRectF(r.left() + 16, r.top() + 24, 360, 48), self.preset.upper(), 40)
         vol = "MUTE" if self.muted else f"{self.vol:+.1f}dB"
         txt(QRectF(r.right() - 230, r.top() + 6, 214, 22), "VOLUME", 18, Qt.AlignRight | Qt.AlignVCenter, t.c("muted"))
-        txt(QRectF(r.right() - 230, r.top() + 26, 214, 56), vol, 46, Qt.AlignRight | Qt.AlignVCenter,
+        txt(QRectF(r.right() - 230, r.top() + 24, 214, 48), vol, 40, Qt.AlignRight | Qt.AlignVCenter,
             t.c("danger") if self.muted else vfd)
         # 8 barres segmentées
         x0, x1 = r.left() + 390, r.right() - 250

@@ -1,5 +1,15 @@
 # Historique des versions
 
+## 1.3.1
+- **Mise en page vérifiée** sur toutes les pages, tous les styles et 3 tailles de fenêtre (1180×760, 1440×900, 1920×1080) :
+  plus d'éléments écrasés, qui se chevauchent ou dont le texte est coupé.
+- Les pages défilent si la fenêtre est trop basse au lieu d'être écrasées ; sur un écran bas, la Console replie
+  la liste des 7 bandes (les bandes restent sur la courbe).
+- Barre du haut adaptative : libellés raccourcis quand la fenêtre est étroite (texte complet en info-bulle).
+- Réglages réorganisés en grille, textes longs à la ligne ; flèches des listes et compteurs visibles dans tous les styles.
+- Bandeaux des styles Grande console et Hi-fi rétro moins hauts ; dock du style Verre dépoli plus compact.
+- Test automatique de mise en page ajouté (exécuté aussi sur GitHub).
+
 ## 1.3.0
 - **Vumètres corrigés** : niveau lu sur 24 bits (l'octet fort était ignoré) et 0 dB = écrêtage réel du DSP.
   L'alerte saturation se déclenchait environ 7 dB trop tôt et pouvait manquer un vrai écrêtage.

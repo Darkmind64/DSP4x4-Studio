@@ -38,7 +38,7 @@ class PresetsPage(Page):
         for d in (self.lib_dir, self.bak_dir):
             d.mkdir(parents=True, exist_ok=True)
         self.names = [""] * 31
-        v = QVBoxLayout(self); v.setContentsMargins(16, 16, 16, 16); v.setSpacing(14)
+        v = QVBoxLayout(self); v.setContentsMargins(14, 12, 14, 12); v.setSpacing(12)
         hd = QHBoxLayout(); hd.addWidget(label("Presets et sauvegardes", "h1")); hd.addStretch()
         b_diff = QPushButton("Comparer deux réglages…"); b_pdf = QPushButton("Fiche d'installation PDF…")
         b_hist = QPushButton("Historique…")
@@ -71,7 +71,7 @@ class PresetsPage(Page):
         g = QGridLayout()
         b_load = QPushButton("Charger dans le DSP"); b_load.setObjectName("primary")
         b_save = QPushButton("Enregistrer l'actuel…")
-        b_imp = QPushButton("Importer .prs (éditeur d'origine)")
+        b_imp = QPushButton("Importer .prs"); b_imp.setToolTip("Importer un fichier .prs de l'éditeur d'origine")
         b_exp = QPushButton("Exporter .prs")
         b_open = QPushButton("Ouvrir le dossier")
         for i, b in enumerate((b_load, b_save, b_imp, b_exp, b_open)):
@@ -310,7 +310,7 @@ class ToolsPage(Page):
         l.addWidget(label("Linkwitz-Riley 24 dB/oct (LK-24) donne une somme plate entre les voies. "
                           "Pense à baisser le volume de l'ampli avant d'appliquer.", "muted"))
         l.addWidget(b, 0, Qt.AlignLeft)
-        self.preview = EqGraph(); self.preview.show_others = True; self.preview.show_nodes = False; self.preview.setMinimumHeight(230)
+        self.preview = EqGraph(); self.preview.show_others = True; self.preview.show_nodes = False; self.preview.setMinimumHeight(160)
         self.preview.setAttribute(Qt.WA_TransparentForMouseEvents)
         l.addWidget(label("Aperçu des 4 sorties", "title")); l.addWidget(self.preview, 1)
         for wdg in self.fc + [self.sub_f]:

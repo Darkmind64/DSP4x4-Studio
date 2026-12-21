@@ -15,7 +15,7 @@ import threading
 
 import numpy as np
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QHeaderView, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel,
                                QMessageBox, QProgressBar, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
                                QVBoxLayout)
 
@@ -130,6 +130,7 @@ class AlignDialog(QDialog):
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(["Sortie", "Arrivée", "Polarité", "Qualité", "Délai proposé", "Appliquer"])
         self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         v.addWidget(self.table, 1)
         self.prog = QProgressBar(); v.addWidget(self.prog)
         bb = QHBoxLayout(); v.addLayout(bb)
