@@ -75,9 +75,10 @@ def diff_programs(a: Program, b: Program, names=None) -> list[tuple[str, str, st
 
 # =========================================================================== dialogue
 class DiffDialog(QDialog):
-    def __init__(self, win, lib_dir: Path):
+    def __init__(self, win, lib_dir: Path, extra: list[tuple[str, Path]] | None = None, select_b=False):
         super().__init__(win)
         self.win, self.ctl, self.lib_dir = win, win.ctl, lib_dir
+        self.extra = extra or []
         self.setWindowTitle("Comparer deux réglages")
         self.resize(900, 620)
         self.cache: dict[str, Program] = {}
@@ -87,6 +88,9 @@ class DiffDialog(QDialog):
         for c in (self.a, self.b):
             self._fill(c)
         self.b.setCurrentIndex(min(1, self.b.count() - 1))
+        if select_b and self.extra:
+            self.b.setCurrentIndex(self.b.findText(self.extra[0][0]))
+            self.compare()
         g.addWidget(QLabel("Réglage A"), 0, 0); g.addWidget(self.a, 0, 1)
         g.addWidget(QLabel("Réglage B"), 1, 0); g.addWidget(self.b, 1, 1)
         b_go = QPushButton("Comparer"); b_go.setObjectName("primary"); g.addWidget(b_go, 0, 2, 2, 1)
@@ -117,6 +121,8 @@ class DiffDialog(QDialog):
         for s in range(1, P.PRESET_SLOTS + 1):
             n = self.win.names[s] if s < len(self.win.names) else ""
             c.addItem(f"DSP · U{s:02d} {n}".rstrip(), ("dsp", s))
+        for lbl, f in self.extra:
+            c.addItem(lbl, ("file", str(f)))
         for f in sorted(self.lib_dir.glob("*.json")):
             c.addItem(f"PC · {f.stem}", ("file", str(f)))
         c.addItem("Fichier… (.json, .prs, sauvegarde complète)", ("pick",))

@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtCore import QProcess, QRectF, QSettings, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut
+from PySide6.QtCore import QProcess, QRectF, QSettings, Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QAction, QColor, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout,
                                QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QProgressBar, QPushButton,
                                QSpinBox, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
@@ -14,7 +14,9 @@ from dsp4x4 import protocol as P
 from . import __version__
 from .controller import Controller
 from .edit import Editor
+from . import crash, history
 from .integrations import ClipWatch, KnobReader, Master, MqttBridge
+from .updater import Updater, run_installer
 from .measure import MeasurePage
 from .pages_main import ConsolePage, InputsPage, OutputsPage, RoutingPage, Page
 from .pages_tools import PresetsPage, ToolsPage, slot_name
@@ -110,6 +112,25 @@ class SettingsPage(Page):
         self.c_thr.valueChanged.connect(lambda x: (setattr(win.clip, "threshold", x), s.setValue("clip/threshold", x)))
         self.c_win.toggled.connect(lambda on: s.setValue("clip/windows", on))
         v.addLayout(row)
+        row2 = QHBoxLayout(); row2.setSpacing(14)
+        uc = card(); ul = QGridLayout(uc); ul.setContentsMargins(16, 14, 16, 14)
+        ul.addWidget(label("Mises à jour", "title"), 0, 0, 1, 3)
+        self.u_auto = QCheckBox("Vérifier au démarrage (une fois par jour)"); self.u_auto.setChecked(win.updater.enabled)
+        b_up = QPushButton("Vérifier maintenant")
+        self.u_status = label(f"Version installée : {__version__}", "muted")
+        ul.addWidget(self.u_auto, 1, 0); ul.addWidget(b_up, 1, 1); ul.addWidget(self.u_status, 2, 0, 1, 3)
+        ul.setColumnStretch(2, 1)
+        self.u_auto.toggled.connect(lambda on: s.setValue("update/auto", on))
+        b_up.clicked.connect(lambda: (self.u_status.setText("Vérification…"), win.updater.check(manual=True)))
+        win.updater.upToDate.connect(lambda v: self.u_status.setText(f"Version {v} : à jour"))
+        win.updater.failed.connect(self.u_status.setText)
+        lc = card(); ll = QGridLayout(lc); ll.setContentsMargins(16, 14, 16, 14)
+        ll.addWidget(label("Journal et rapports d'erreur", "title"), 0, 0, 1, 2)
+        ll.addWidget(label("En cas d'erreur, un rapport est enregistré automatiquement.", "muted"), 1, 0, 1, 2)
+        b_log = QPushButton("Ouvrir le dossier des journaux"); ll.addWidget(b_log, 2, 0)
+        b_log.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(crash.log_dir()))))
+        row2.addWidget(uc, 1); row2.addWidget(lc, 1); row2.addStretch(1)
+        v.addLayout(row2)
         v.addWidget(label(f"DSP4x4 Studio {__version__} · protocole décodé le 21/12/2026 · Davy Eprinchard A.A.M.I", "muted"))
         v.addStretch()
         self.k_on.toggled.connect(win.set_knob)
@@ -145,6 +166,7 @@ class MainWindow(QMainWindow):
         self.master = Master(self.ed, self.settings)
         self.knob = KnobReader()
         self.mqtt = MqttBridge()
+        self.updater = Updater(self.settings)
         self.clip = ClipWatch(float(self.settings.value("clip/threshold", -1.0)))
         self.clip.enabled = self.settings.value("clip/enabled", True, type=bool)
         self.tray = None
@@ -207,6 +229,11 @@ class MainWindow(QMainWindow):
         self.ctl.meters.connect(self.clip.feed)
         self.clip.alert.connect(self._clip)
         self.clip.cleared.connect(lambda: self.mqtt.publish_clip(False))
+        self.ctl.stored.connect(self._archive)
+        self.updater.available.connect(self._update_available)
+        self.updater.progress.connect(lambda n, t: self._progress(n // 1024, max(t // 1024, 1), "Téléchargement (Ko)"))
+        self.updater.downloaded.connect(self._install_update)
+        self.updater.failed.connect(lambda m: self.toast("warn", m))
         self._refresh_timer = QTimer(self, singleShot=True, interval=80, timeout=self._refresh_current)
         self._state_timer = QTimer(self, interval=2000, timeout=self._publish_state); self._state_timer.start()
         QShortcut(QKeySequence.Undo, self, self.ctl.undo)
@@ -223,6 +250,7 @@ class MainWindow(QMainWindow):
         self.go("console")
         self.refresh_all()
         self.ctl.start()
+        QTimer.singleShot(4000, self.updater.check)
         geo = self.settings.value("geometry")
         if geo:
             self.restoreGeometry(geo)
@@ -398,6 +426,40 @@ class MainWindow(QMainWindow):
         except ValueError:
             pass
         self._publish_state()
+
+    # ------------------------------------------------- historique / mises à jour
+    def history_dir(self):
+        from .pages_tools import DOCS
+        return DOCS / "Historique"
+
+    def _archive(self, slot, prog):
+        try:
+            history.save(self.history_dir(), prog, slot, [self.display_name(ch) for ch in range(8)])
+        except OSError as e:
+            crash.log.warning("historique : %s", e)
+
+    def _update_available(self, ver, notes, asset):
+        from PySide6.QtWidgets import QMessageBox
+        box = QMessageBox(QMessageBox.Information, "Mise à jour disponible",
+                          f"DSP4x4 Studio {ver} est disponible (version actuelle {__version__}).\n\n"
+                          "L'installation ferme l'appli, met à jour sans rien demander puis la relance. "
+                          "Réglages et presets sont conservés.", parent=self)
+        box.setDetailedText(notes)
+        b_ok = box.addButton("Installer maintenant", QMessageBox.AcceptRole)
+        b_skip = box.addButton("Ignorer cette version", QMessageBox.DestructiveRole)
+        box.addButton("Plus tard", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is b_ok:
+            self.toast("info", f"Téléchargement de la version {ver}…")
+            self.updater.download(asset)
+        elif box.clickedButton() is b_skip:
+            self.settings.setValue("update/skip", ver)
+
+    def _install_update(self, path):
+        crash.log.info("mise à jour : lancement de %s", path)
+        self.close()                                 # ferme proprement (générateur coupé, USB libéré)
+        run_installer(path)
+        QApplication.instance().quit()
 
     def _clip(self, ch, lv):
         name = self.display_name(ch)

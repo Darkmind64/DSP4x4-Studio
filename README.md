@@ -1,5 +1,7 @@
 # DSP4x4 Studio
 
+![Tests](https://github.com/Darkmind64/DSP4x4-Studio/actions/workflows/ci.yml/badge.svg)
+
 Logiciel moderne de pilotage du **the t.racks DSP 4x4 Mini** (USB), qui remplace l'éditeur d'origine.
 
 ## Fonctions
@@ -25,6 +27,8 @@ Logiciel moderne de pilotage du **the t.racks DSP 4x4 Mini** (USB), qui remplace
 - **Alerte saturation** (notification Windows + Home Assistant).
 - **Volume général** (décale les 4 sorties ensemble) pilotable au **bouton USB** (encodeur + clic = mute).
 - **Home Assistant** via MQTT (découverte automatique) : Volume, Mute, Preset, Saturation.
+- **Historique** daté de chaque enregistrement dans le DSP, **mesure avant / après** l'auto-EQ (reprise dans la fiche PDF).
+- **Mise à jour automatique** depuis les releases GitHub, **rapports de plantage** (dossier des journaux dans Réglages).
 
 ## Lancer depuis les sources
 ```
@@ -40,6 +44,10 @@ Fermer l'éditeur d'origine avant (un seul logiciel à la fois sur l'USB).
 build.bat
 ```
 `build.bat` exclut les modules Qt inutilisés, embarque les polices (`fonts/`, licence OFL) puis lance Inno Setup.
+
+## Publier une version
+Mettre à jour `studio/__init__.py`, `installer.iss` et `CHANGELOG.md`, puis pousser un tag `vX.Y.Z` :
+GitHub Actions lance les tests, construit l'installeur et crée la release (que l'appli propose ensuite en mise à jour).
 
 ## Protocole
 Le protocole USB (HID, VID 0x0168 / PID 0x0821) a été décodé : voir `PROTOCOL.md` et le paquet `dsp4x4/`

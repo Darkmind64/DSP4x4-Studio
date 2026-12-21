@@ -41,7 +41,10 @@ class PresetsPage(Page):
         v = QVBoxLayout(self); v.setContentsMargins(16, 16, 16, 16); v.setSpacing(14)
         hd = QHBoxLayout(); hd.addWidget(label("Presets et sauvegardes", "h1")); hd.addStretch()
         b_diff = QPushButton("Comparer deux réglages…"); b_pdf = QPushButton("Fiche d'installation PDF…")
-        hd.addWidget(b_diff); hd.addWidget(b_pdf)
+        b_hist = QPushButton("Historique…")
+        hd.addWidget(b_hist); hd.addWidget(b_diff); hd.addWidget(b_pdf)
+        b_hist.clicked.connect(lambda: __import__("studio.history", fromlist=["x"]).HistoryDialog(
+            self.win, self.win.history_dir(), self.lib_dir).exec())
         b_diff.clicked.connect(self._diff); b_pdf.clicked.connect(self._pdf)
         v.addLayout(hd)
         row = QHBoxLayout(); row.setSpacing(14)

@@ -81,6 +81,36 @@ assert w.ctl.prog.outputs[1].peq[2].freq == orig, "l'écoute ne modifie pas le r
 con.band.b_cut.click(); T.pump(300)
 b2 = w.ctl.prog.outputs[1].peq[2]
 assert b2.freq == 150 and b2.gain == P.db_to_peq_gain(-6) and con.band.aud is None
+# --- mise à jour : versions, choix de l'installeur
+from studio import updater
+assert updater.is_newer("1.10.0", "1.9.3") and not updater.is_newer("v1.2.0".lstrip("v"), "1.2.0")
+assert updater.parse_version("2.0") == (2, 0, 0)
+assert updater.pick_asset({"assets": [{"name": "notes.txt"}, {"name": "DSP4x4-Studio-9.9.9-setup.exe"}]})["name"].endswith("setup.exe")
+# --- historique automatique à chaque enregistrement
+w.ctl.store(5, "Essai histo"); T.pump(600)
+from studio import history
+ent = history.entries_of(w.history_dir())
+assert ent and ent[0]["slot"] == 5 and ent[0]["name"] == "Essai histo", ent
+hd = history.HistoryDialog(w, w.history_dir(), PT.DOCS); hd._load(); T.pump(200); hd.close()
+# --- rapport de plantage
+from studio import crash
+try:
+    1 / 0
+except ZeroDivisionError as e:
+    rep = crash.write_report(type(e), e, e.__traceback__, folder=PT.DOCS)
+txt = rep.read_text(encoding="utf-8")
+assert "ZeroDivisionError" in txt and "DSP4x4 Studio" in txt
+# --- mesure : courbes avant/après enregistrées, affichées, reprises dans la fiche PDF
+import numpy as np
+from dsp4x4 import response as R
+from studio import measure
+res = dict(out=0, date="2026-12-21 22:00", target_name="Plate", positions=3, lo=40, hi=8000,
+           measured=list(np.sin(np.log(R.FREQS)) * 4), corrected=list(np.sin(np.log(R.FREQS))), target=[0.0] * len(R.FREQS))
+measure.save_result(res)
+mp = w.pages["measure"]; mp.results = measure.load_results(); mp.a_out.setCurrentIndex(0); mp._out_changed()
+assert len(mp.graph.overlays) == 2 and "3 position" in mp.gt.text()
+pdf2 = PT.DOCS / "fiche2.pdf"; report.make_report(w, pdf2, dict(client="Mesure"))
+assert pdf2.stat().st_size > pdf.stat().st_size
 restarts = []
 w.restart = lambda: restarts.append(1)
 for name in list(__import__("studio.theme", fromlist=["THEMES"]).THEMES):

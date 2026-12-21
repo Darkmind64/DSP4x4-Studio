@@ -37,6 +37,8 @@ class EqGraph(QWidget):
         self.target: np.ndarray | None = None       # courbe cible (dB) sur R.FREQS
         self.db_range = 18
         self.show_nodes = True
+        self.show_main = True
+        self.overlays: list[tuple] = []             # (dB sur R.FREQS, couleur, épaisseur, pointillé, légende)
         self._drag = None
         self.setMouseTracking(True)
         self.setMinimumHeight(220)
@@ -181,6 +183,23 @@ class EqGraph(QWidget):
         if self.target is not None and not self.phase_mode:
             p.setPen(QPen(t.c("warn"), 1.5, Qt.DashLine)); p.setBrush(Qt.NoBrush)
             p.drawPath(self._curve(self.target))
+        # courbes superposées (mesure avant / après correction…) + légende
+        if not self.phase_mode:
+            lx = r.left() + 10
+            for vals, col, wdt, dashed, lab in self.overlays:
+                p.setPen(QPen(QColor(col), wdt, Qt.DashLine if dashed else Qt.SolidLine)); p.setBrush(Qt.NoBrush)
+                p.drawPath(self._curve(vals))
+            fl = QFont(); fl.setPointSizeF(8); p.setFont(fl)
+            for vals, col, wdt, dashed, lab in self.overlays:
+                if lab:
+                    p.setPen(QPen(QColor(col), 2.5, Qt.DashLine if dashed else Qt.SolidLine))
+                    p.drawLine(QPointF(lx, r.top() + 12), QPointF(lx + 18, r.top() + 12))
+                    p.setPen(t.c("text"))
+                    tw = p.fontMetrics().horizontalAdvance(lab)
+                    p.drawText(QRectF(lx + 22, r.top() + 4, tw + 4, 16), Qt.AlignLeft | Qt.AlignVCenter, lab)
+                    lx += 34 + tw
+        if not self.show_main:
+            return
         # autres sorties / somme
         if self.show_others:
             for k, o in enumerate(self.others):

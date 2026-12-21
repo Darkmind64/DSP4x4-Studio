@@ -16,6 +16,42 @@ from dsp4x4 import response as R
 from .eqgraph import EqGraph
 from .pages_main import Page
 from .widgets import Themed, card, label
+import json
+import time
+
+
+def measures_dir() -> Path:
+    from . import pages_tools
+    return pages_tools.DOCS / "Mesures"
+
+
+def save_result(res: dict, folder: Path | None = None) -> Path:
+    d = folder or measures_dir(); d.mkdir(parents=True, exist_ok=True)
+    f = d / f"Out{res['out'] + 1}.json"
+    f.write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
+    return f
+
+
+def load_results(folder: Path | None = None) -> dict[int, dict]:
+    out = {}
+    d = folder or measures_dir()
+    for o in range(4):
+        f = d / f"Out{o + 1}.json"
+        try:
+            r = json.loads(f.read_text(encoding="utf-8"))
+            if len(r.get("measured", [])) == len(R.FREQS):
+                out[o] = r
+        except (OSError, ValueError):
+            pass
+    return out
+
+
+def result_overlays(res: dict, theme, with_target=False) -> list[tuple]:
+    ov = [(np.array(res["measured"]), theme.muted, 1.6, False, "Mesuré"),
+          (np.array(res["corrected"]), theme.ok, 2.0, False, "Après correction (calculé)")]
+    if with_target:
+        ov.append((np.array(res["target"]), theme.warn, 1.5, True, "Cible"))
+    return ov
 
 try:
     import sounddevice as sd
@@ -215,6 +251,7 @@ class MeasurePage(Page):
         self.timer = QTimer(self, interval=100, timeout=self._tick)
         self._fill_devices()
         self._auto_state = None
+        self.results = load_results()
         if not sd:
             self.b_rta.setEnabled(False); self.b_auto.setEnabled(False); self.b_align.setEnabled(False)
             self.gt.setText("Analyseur indisponible (module sounddevice absent)")
@@ -270,6 +307,13 @@ class MeasurePage(Page):
         self.graph.out = o
         self.graph.others = self.ctl.prog.outputs
         self.graph.target = TARGETS[self.a_target.currentText()](R.FREQS)
+        res = self.results.get(self.a_out.currentIndex())
+        self.graph.overlays = result_overlays(res, Themed.theme) if res else []
+        if res:
+            self.gt.setText(f"Mesure du {res['date'][8:10]}/{res['date'][5:7]} à {res['date'][11:]} · "
+                            f"{res['positions']} position(s) · cible {res['target_name']}")
+        elif self.an:
+            self.gt.setText("Analyseur temps réel")
         self.graph.update()
 
     def _tick(self):
@@ -349,6 +393,19 @@ class MeasurePage(Page):
             R.xover_response(o.hpf_freq, o.hpf_type, True) * R.xover_response(o.lpf_freq, o.lpf_type, False))
         bands = auto_eq(meas, target, self.a_lo.value(), self.a_hi.value(), len(st["free"]),
                         max_boost=self.a_boost.value())
+        sel = (R.FREQS >= self.a_lo.value()) & (R.FREQS <= self.a_hi.value())
+        meas_n = meas - np.median((meas - target)[sel])         # mesure recalée sur la cible
+        corr = meas_n + sum((R.mag_db(R.rbj("peak", P.idx_to_freq(fi), P.idx_to_q(qi), P.peq_gain_to_db(gi)))
+                             for fi, gi, qi in bands), np.zeros_like(meas_n))
+        res = dict(out=st["out"], date=time.strftime("%Y-%m-%d %H:%M"), target_name=self.a_target.currentText(),
+                   positions=st["npos"], lo=self.a_lo.value(), hi=self.a_hi.value(),
+                   measured=[round(float(x), 2) for x in meas_n], corrected=[round(float(x), 2) for x in corr],
+                   target=[round(float(x), 2) for x in target])
+        self.results[st["out"]] = res
+        try:
+            save_result(res)
+        except OSError:
+            pass
         for k, (fi, gi, qi) in zip(st["free"], bands):
             self.ed.peq(st["out"], k, freq=fi, gain=gi, q=qi, type=0, bypass=False)
         self.a_prog.setValue(100)

@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+from .crash import log
 from dsp4x4 import DSP4x4, DeviceError, Program
 from dsp4x4 import protocol as P
 
@@ -56,6 +57,7 @@ class Controller(QObject):
     progress = Signal(int, int, str)
     jobDone = Signal(object, object)            # callback, résultat
     undoState = Signal(bool, bool)
+    stored = Signal(int, object)                # emplacement, Program enregistré
     loaded = Signal()                           # programme relu depuis le DSP (connexion, rappel)
 
     def __init__(self) -> None:
@@ -136,6 +138,7 @@ class Controller(QObject):
                     time.sleep(0.01)
 
     def _warn(self, text: str, level: str = "error") -> None:
+        log.warning("%s : %s", level, text)
         """Évite de répéter le même message toutes les 2 secondes."""
         now = time.monotonic()
         if text != getattr(self, "_last_msg", ("", 0))[0] or now - self._last_msg[1] > 15:
@@ -263,7 +266,15 @@ class Controller(QObject):
 
     def store(self, slot: int, name: str) -> None:
         self.prog.name = name
-        self.job(lambda d: d.store(slot, name), lambda _: (self.refresh_names(), self.message.emit("ok", f"Preset U{slot:02d} « {name} » enregistré dans le DSP")))
+        snap = self.prog.clone()
+
+        def done(res):
+            if isinstance(res, Exception):
+                return                              # déjà signalé par _warn
+            self.refresh_names()
+            self.message.emit("ok", f"Preset U{slot:02d} « {name} » enregistré dans le DSP")
+            self.stored.emit(slot, snap)
+        self.job(lambda d: d.store(slot, name), done)
 
     def recall(self, slot: int) -> None:
         def done(p):

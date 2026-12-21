@@ -29,7 +29,7 @@ def _xo(typ, freq):
     return "—" if typ == 0 else f"{P.XO_TYPES[typ]} · {P.fmt_freq(P.idx_to_freq(freq))}"
 
 
-def curve_png(out, others, width=1000, height=300) -> bytes:
+def curve_png(out, others, width=1000, height=300, overlays=None, main=True) -> bytes:
     """Courbe de réponse d'une sortie rendue hors écran avec le thème clair (impression)."""
     from .eqgraph import EqGraph
     saved = Themed.theme
@@ -37,6 +37,7 @@ def curve_png(out, others, width=1000, height=300) -> bytes:
     try:
         g = EqGraph()
         g.out, g.others, g.show_nodes, g.selected = out, others, False, None
+        g.overlays, g.show_main = overlays or [], main
         g.resize(width, height)
         pm = g.grab()
     finally:
@@ -46,7 +47,8 @@ def curve_png(out, others, width=1000, height=300) -> bytes:
     return bytes(ba)
 
 
-def build_html(prog: Program, names: list[str], info: dict, curves: dict[int, str] | None = None) -> str:
+def build_html(prog: Program, names: list[str], info: dict, curves: dict[int, str] | None = None,
+               measures: dict[int, tuple[str, dict]] | None = None) -> str:
     acc = "#4F46E5"
     css = f"""
     body {{ font-family: 'Inter', 'Segoe UI', Arial; font-size: 9.5pt; color: #111827; }}
@@ -109,6 +111,12 @@ def build_html(prog: Program, names: list[str], info: dict, curves: dict[int, st
         h.append(f"<h3>{_e(names[4 + o])}{' — EQ en bypass' if c.eq_bypass else ''}</h3>")
         if curves and o in curves:
             h.append(f"<img src='{curves[o]}' width='560'><br>")
+        if measures and o in measures:
+            img, res = measures[o]
+            d = res["date"]
+            h.append(f"<img src='{img}' width='560'><br><span class='muted'>Mesure acoustique du {d[8:10]}/{d[5:7]}/{d[:4]} "
+                     f"({res['positions']} position(s) du micro, {res['lo']}–{res['hi']} Hz), cible « {_e(res['target_name'])} » : "
+                     f"réponse mesurée et réponse calculée après correction.</span><br>")
         if used:
             h.append("<table><tr><th>Bande</th><th>Type</th><th>Fréquence</th><th>Gain</th><th>Q</th><th></th></tr>")
             for k, b in used:
@@ -159,10 +167,12 @@ class ReportDialog(QDialog):
         self.date = QDateEdit(date.today()); self.date.setCalendarPopup(True); self.date.setDisplayFormat("dd/MM/yyyy")
         self.notes = QPlainTextEdit(); self.notes.setPlaceholderText("Matériel, position des enceintes, réglages de l'ampli…")
         self.curves = QCheckBox("Inclure les courbes de réponse"); self.curves.setChecked(True)
+        self.meas = QCheckBox("Inclure les dernières mesures acoustiques (avant / après)"); self.meas.setChecked(True)
         for k, w in (("Client", self.client), ("Lieu", self.place), ("Établie par", self.company), ("Contact", self.contact),
                      ("Date", self.date), ("Remarques", self.notes)):
             f.addRow(k, w)
         f.addRow("", self.curves)
+        f.addRow("", self.meas)
         h = QHBoxLayout(); h.addStretch(); v.addLayout(h)
         b = QPushButton("Créer le PDF"); b.setObjectName("primary"); c = QPushButton("Annuler")
         h.addWidget(b); h.addWidget(c)
@@ -188,13 +198,13 @@ class ReportDialog(QDialog):
         if not fn:
             return
         path = Path(fn)
-        make_report(self.win, path, self.info(), self.curves.isChecked())
+        make_report(self.win, path, self.info(), self.curves.isChecked(), self.meas.isChecked())
         self.win.toast("ok", f"Fiche enregistrée : {path.name}")
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
         self.accept()
 
 
-def make_report(win, path: Path, info: dict, with_curves=True) -> None:
+def make_report(win, path: Path, info: dict, with_curves=True, with_measures=True) -> None:
     prog = win.ctl.prog
     names = [win.display_name(ch) for ch in range(8)]
     images, curves = {}, {}
@@ -203,4 +213,12 @@ def make_report(win, path: Path, info: dict, with_curves=True) -> None:
             key = f"curve{o}.png"
             images[key] = curve_png(out, prog.outputs)
             curves[o] = key
-    write_pdf(path, build_html(prog, names, info, curves), images)
+    measures = {}
+    if with_measures:
+        from .measure import load_results, result_overlays
+        light = THEMES["Studio clair"]
+        for o, res in load_results().items():
+            key = f"measure{o}.png"
+            images[key] = curve_png(prog.outputs[o], prog.outputs, overlays=result_overlays(res, light, True), main=False)
+            measures[o] = (key, res)
+    write_pdf(path, build_html(prog, names, info, curves, measures), images)
