@@ -219,6 +219,7 @@ class MeasurePage(Page):
             self.m_dev.setCurrentIndex(default)
 
     def _tone(self, *_):
+        self.ctl.tone_active = self.t_mode.currentIndex() != 0
         self.ctl.write(("tone",), "test_tone", self.t_mode.currentIndex(), self.t_freq.currentIndex())
 
     def _rta(self, on):
@@ -290,6 +291,7 @@ class MeasurePage(Page):
             if not self.b_rta.isChecked():
                 return
         self.ctl.set_solo(out)
+        self.ctl.tone_active = True
         self.ctl.write(("tone",), "test_tone", 1, 17)
         self.an.reset()
         self._auto_state = dict(out=out, free=free[: self.a_n.value()], t=0)
@@ -306,6 +308,8 @@ class MeasurePage(Page):
         if st["t"] < 75:
             return
         self._auto_state = None
+        self.ctl.tone_active = False
+        self.t_mode.setCurrentIndex(0)
         self.ctl.write(("tone",), "test_tone", 0, 17)
         self.ctl.set_solo(None)
         self.b_auto.setEnabled(True)

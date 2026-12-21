@@ -6,3 +6,6 @@ installer/
 *.log
 *.spec
 test_lib.py
+
+/test_*.py
+/t?.py

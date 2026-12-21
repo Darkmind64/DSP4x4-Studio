@@ -41,14 +41,25 @@ class Master(QObject):
         self.ed.ctl.edited("gain")
         self.changed.emit(self.db, self.muted)
 
+    def reset(self) -> None:
+        """Nouveau programme chargé : le volume général repart de 0 (les gains du programme font foi)."""
+        self.db, self.muted = 0.0, False
+        self.settings.setValue("master/db", 0.0)
+        self.changed.emit(self.db, self.muted)
+
     def nudge(self, steps: int) -> None:
         self.set_db(self.db + steps * self.step)
 
     def set_mute(self, on: bool) -> None:
+        if on == self.muted:
+            return
+        outs = self.ed.prog.outputs
+        if on:
+            self._saved = [o.mute for o in outs]          # on restaure les mutes individuels ensuite
+        for k, o in enumerate(outs):
+            o.mute = True if on else getattr(self, "_saved", [False] * 4)[k]
+            self.ed.ctl.write(("mute", 4 + k), "set_mute", 4 + k, o.mute)
         self.muted = on
-        for o in range(4):
-            self.ed.prog.outputs[o].mute = on
-            self.ed.ctl.write(("mute", 4 + o), "set_mute", 4 + o, on)
         self.ed.ctl.edited("mute")
         self.changed.emit(self.db, self.muted)
 
@@ -70,7 +81,9 @@ class KnobReader(QObject):
 
     def start(self):
         if self._t and self._t.is_alive():
-            return
+            if not self._stop.is_set():
+                return
+            self._t.join(0.5)
         self._stop.clear()
         self._t = threading.Thread(target=self._run, daemon=True)
         self._t.start()
@@ -109,7 +122,12 @@ class KnobReader(QObject):
                     if not r:
                         continue
                     self.last_raw = bytes(r).hex(" ")
-                    usage = (r[1] | (r[2] << 8)) if len(r) >= 3 else r[-1]
+                    # avec ou sans ID de rapport : on cherche le code d'usage dans les 2 premières positions
+                    usage = 0
+                    for i in (0, 1):
+                        if i + 1 < len(r) and (r[i] | (r[i + 1] << 8)) in (VOL_UP, VOL_DOWN, MUTE, PLAY):
+                            usage = r[i] | (r[i + 1] << 8)
+                            break
                     if usage and usage != prev:
                         if usage == VOL_UP:
                             self.turned.emit(1)
@@ -189,11 +207,16 @@ class MqttBridge(QObject):
             cfg.update(av); cfg["device"] = dev
             c.publish(f"homeassistant/{path}/config", json.dumps(cfg), retain=True)
         c.publish(f"{b}/availability", "online", retain=True)
+        self._last_state = None
         for t in ("volume", "mute", "preset"):
             c.subscribe(f"{b}/{t}/set")
         self.status.emit("MQTT connecté — entités publiées dans Home Assistant")
 
     def publish_state(self, volume, mute, slot):
         if self.client and self.connected:
+            state = (round(volume, 1), mute, slot)
+            if state == getattr(self, "_last_state", None):
+                return
+            self._last_state = state
             self.client.publish(f"{self.BASE}/state", json.dumps(
                 {"volume": round(volume, 1), "mute": mute, "preset": "F00" if slot == 0 else f"U{slot:02d}"}), retain=True)

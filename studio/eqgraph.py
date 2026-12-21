@@ -183,15 +183,16 @@ class EqGraph(QWidget):
             p.drawPath(self._curve(self.target))
         # autres sorties / somme
         if self.show_others:
-            for o in self.others:
+            for k, o in enumerate(self.others):
                 if o is self.out:
                     continue
                 h = R.output_response(o)
-                col = QColor(CHANNEL_COLORS[4 + self.others.index(o)]); col.setAlpha(110)
+                col = QColor(CHANNEL_COLORS[4 + k]); col.setAlpha(110)
                 p.setPen(QPen(col, 1.4)); p.setBrush(Qt.NoBrush)
                 p.drawPath(self._curve(R.phase_deg(h) if self.phase_mode else R.mag_db(h)))
-        if self.show_sum and self.others:
-            h = sum(R.output_response(o) for o in self.others if not o.mute)
+        live = [o for o in self.others if not o.mute]
+        if self.show_sum and live:
+            h = sum(R.output_response(o) for o in live)
             p.setPen(QPen(t.c("text"), 1.6, Qt.DotLine)); p.setBrush(Qt.NoBrush)
             p.drawPath(self._curve(R.phase_deg(h) if self.phase_mode else R.mag_db(h)))
         # bande sélectionnée (remplissage)

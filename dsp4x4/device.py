@@ -20,6 +20,7 @@ class DSP4x4:
         self._dev: hid.device | None = None
         self._lock = threading.RLock()
         self.ident = ""
+        self.timeouts = 0
 
     # ------------------------------------------------------------ connexion
     @staticmethod
@@ -39,6 +40,7 @@ class DSP4x4:
             except OSError as e:
                 raise DeviceError("DSP introuvable ou occupé (éditeur d'origine ouvert ?)") from e
             self._dev = d
+            self.timeouts = 0
             self._drain()
             self.request([P.HELLO], P.HELLO)
             self.ident = self.request([P.DEVICE_ID], P.DEVICE_ID)[1:].decode("latin-1").strip()
@@ -74,10 +76,15 @@ class DSP4x4:
                         continue
                     msg = P.parse(bytes(r))
                     if msg and msg[0] == want:
+                        self.timeouts = 0
                         return msg
-            except OSError as e:
+            except (OSError, ValueError) as e:
                 self.close()
                 raise DeviceError("liaison USB perdue") from e
+            self.timeouts += 1
+            if self.timeouts >= 4:          # DSP débranché sans erreur USB explicite
+                self.close()
+                raise DeviceError("le DSP ne répond plus")
             raise DeviceError(f"pas de réponse à 0x{payload[0]:02X}")
 
     def send(self, payload) -> None:
@@ -99,18 +106,22 @@ class DSP4x4:
         return Program.from_dump(self.read_dump())
 
     def read_stored(self, slot: int) -> Program:
+        """Lit un preset stocké. ATTENTION : le DSP le charge aussi comme programme actif
+        (comme un rappel). Utiliser full_backup(), qui remet la configuration courante ensuite."""
         with self._lock:
-            self.request([P.SELECT_STORED, slot], None)
-            time.sleep(0.05)
+            self.request([P.SELECT_STORED, slot], P.ACK, timeout=2.0)   # le DSP charge le preset (~250 ms)
             data = b"".join(self.request([P.READ_STORED_BLOCK, i], P.READ_STORED_BLOCK)[2:]
                             for i in range(P.DUMP_BLOCKS))
             return Program.from_dump(data)
 
     def meters(self) -> list[float]:
-        return P.parse_meters(self.request([P.METER], P.METER, timeout=0.5))
+        msg = self.request([P.METER], P.METER, timeout=0.5)
+        if len(msg) < 25:
+            raise DeviceError("trame vumètres incomplète")
+        return P.parse_meters(msg)
 
     def system_block(self) -> bytes:
-        return self.request([P.SYS_READ, 0, 0], P.SYS_READ)[1:]
+        return self.request([P.SYS_READ, 0, 0, 0x22], P.SYS_READ)[1:]     # adresse 0, 34 octets
 
     # ------------------------------------------------------------- écriture
     def set_gain(self, ch: int, raw: int) -> None:
@@ -190,15 +201,30 @@ class DSP4x4:
             if progress:
                 progress(n, len(steps))
 
-    def full_backup(self) -> dict:
-        """Sauvegarde complète : bloc système, programme courant, 30 presets stockés."""
-        names = self.preset_names()
-        return {
-            "format": "dsp4x4studio-backup/1",
-            "device": self.ident,
-            "date": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "system": self.system_block().hex(),
-            "current_slot": self.current_preset(),
-            "current": self.read_dump().hex(),
-            "presets": [{"slot": i, "name": n} for i, n in enumerate(names)],
-        }
+    def full_backup(self, progress: Callable[[int, int], None] | None = None) -> dict:
+        """Sauvegarde complète : bloc système, programme courant et les 30 presets stockés.
+        La lecture d'un preset le rend actif : le programme courant est donc remis en place à la fin."""
+        with self._lock:
+            names = self.preset_names()
+            current = self.read_program()
+            slot = self.current_preset()
+            data = {
+                "format": "dsp4x4studio-backup/1",
+                "device": self.ident,
+                "date": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "system": self.system_block().hex(),
+                "current_slot": slot,
+                "current": current.raw.hex(),
+                "presets": [{"slot": i + 1, "name": n} for i, n in enumerate(names)],
+                "stored": [],
+            }
+            try:
+                for s in range(1, P.PRESET_SLOTS + 1):
+                    if progress:
+                        progress(s, P.PRESET_SLOTS + 1)
+                    data["stored"].append({"slot": s, "name": names[s - 1], "dump": self.read_stored(s).raw.hex()})
+            finally:
+                self.write_program(current)          # configuration d'avant la sauvegarde
+                if progress:
+                    progress(P.PRESET_SLOTS + 1, P.PRESET_SLOTS + 1)
+            return data

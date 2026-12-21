@@ -148,8 +148,14 @@ class BandPanel(QFrame):
             return
         if isinstance(self.key, int):
             self._set(bypass=on)
-        else:
-            self._set(type=0 if on else 10)
+            return
+        o = self.page.ctl.prog.outputs[self.out]
+        cur = o.hpf_type if self.key == "hpf" else o.lpf_type
+        mem = self.page.win.settings
+        k = f"xo_last/{self.out}/{self.key}"
+        if on and cur:
+            mem.setValue(k, cur)                     # on retient la pente pour la réactivation
+        self._set(type=0 if on else int(mem.value(k, 10)))
 
 
 # =================================================================== Console

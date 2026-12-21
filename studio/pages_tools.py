@@ -195,16 +195,11 @@ class PresetsPage(Page):
 
     # ---------------------------------------------------------- sauvegardes
     def _backup(self):
-        def work(dev):
-            data = dev.full_backup()
-            stored = []
-            for s in range(1, 31):
-                self.ctl.progress.emit(s, 30, "Lecture des presets")
-                stored.append({"slot": s, "name": data["presets"][s - 1]["name"], "dump": dev.read_stored(s).raw.hex()})
-            data["stored"] = stored
-            # remet la configuration courante (la lecture des presets ne la change pas, par sécurité on relit)
-            data["current_after"] = dev.read_dump().hex()
-            return data
+        if QMessageBox.question(self, "Sauvegarde complète",
+                                "Pour lire ses 30 presets, le DSP les charge un par un (quelques secondes) : le son change "
+                                "pendant la lecture.\nBaisse l'ampli. La configuration actuelle est remise en place à la fin.\n\n"
+                                "Continuer ?") != QMessageBox.Yes:
+            return
 
         def done(data):
             if isinstance(data, Exception):
@@ -212,9 +207,10 @@ class PresetsPage(Page):
             fn = self.bak_dir / f"DSP4x4 {time.strftime('%Y-%m-%d %H-%M-%S')}.json"
             fn.write_text(json.dumps(data, indent=1), encoding="utf-8")
             self._fill_lib()
+            self.ctl.reload()
             self.win.toast("ok", f"Sauvegarde complète enregistrée : {fn.name}")
         self.win.toast("info", "Sauvegarde du DSP en cours…")
-        self.ctl.job(work, done)
+        self.ctl.job(lambda dev: dev.full_backup(lambda n, t: self.ctl.progress.emit(n, t, "Lecture des presets")), done)
 
     def _restore(self):
         it = self.bak.currentItem()

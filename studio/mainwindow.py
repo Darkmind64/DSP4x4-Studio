@@ -155,6 +155,8 @@ class MainWindow(QMainWindow):
         self.ctl.undoState.connect(lambda u, r: (self.b_undo.setEnabled(u), self.b_redo.setEnabled(r)))
         self.ctl.progress.connect(self._progress)
         self.master.changed.connect(self._master_ui)
+        self.master.changed.connect(lambda *_: self._publish_state())
+        self.ctl.loaded.connect(self.master.reset)
         self.knob.turned.connect(self.master.nudge)
         self.knob.pressed.connect(self.master.toggle_mute)
         self.mqtt.command.connect(self._mqtt_cmd)
@@ -264,6 +266,7 @@ class MainWindow(QMainWindow):
 
     def _slot(self, s):
         self.slot = s
+        self._publish_state()
         n = "Preset d'usine" if s == 0 else (self.names[s] if s < len(self.names) else "")
         self.chip_preset.setText(f"Preset  {slot_name(s)}  {n}")
 

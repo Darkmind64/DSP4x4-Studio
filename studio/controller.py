@@ -56,6 +56,7 @@ class Controller(QObject):
     progress = Signal(int, int, str)
     jobDone = Signal(object, object)            # callback, résultat
     undoState = Signal(bool, bool)
+    loaded = Signal()                           # programme relu depuis le DSP (connexion, rappel)
 
     def __init__(self) -> None:
         super().__init__()
@@ -63,6 +64,7 @@ class Controller(QObject):
         self.prog = Program()
         self.connected = False
         self.metering = True
+        self.tone_active = False
         self.solo: int | None = None
         self._solo_saved: list[bool] | None = None
         self._writes: "OrderedDict[tuple, tuple[str, tuple]]" = OrderedDict()
@@ -93,38 +95,47 @@ class Controller(QObject):
                 time.sleep(0.1)
                 continue
             did = False
-            try:
-                job = self._jobs.get_nowait()
-            except queue.Empty:
-                job = None
-            if job:
-                fn, cb = job
+            # 1) les écritures en attente passent toujours avant les tâches (ex. : enregistrer un preset
+            #    juste après un réglage doit inclure ce réglage)
+            with self._wlock:
+                item = self._writes.popitem(last=False) if self._writes else None
+            if item:
+                _, (method, args) = item
                 try:
-                    res = fn(self.dev)
+                    getattr(self.dev, method)(*args)
                 except Exception as e:      # noqa: BLE001
-                    res = e
-                    self.message.emit("error", str(e))
-                self.jobDone.emit(cb, res)
+                    self._warn(f"Écriture refusée : {e}")
                 did = True
             else:
-                with self._wlock:
-                    item = self._writes.popitem(last=False) if self._writes else None
-                if item:
-                    _, (method, args) = item
+                try:
+                    job = self._jobs.get_nowait()
+                except queue.Empty:
+                    job = None
+                if job:
+                    fn, cb = job
                     try:
-                        getattr(self.dev, method)(*args)
-                    except DeviceError as e:
-                        self.message.emit("error", f"Écriture refusée : {e}")
+                        res = fn(self.dev)
+                    except Exception as e:      # noqa: BLE001
+                        res = e
+                        self._warn(str(e), "error")
+                    self.jobDone.emit(cb, res)
                     did = True
             if not did:
                 if self.metering and time.monotonic() - last_meter > 0.06:
                     last_meter = time.monotonic()
                     try:
                         self.meters.emit(self.dev.meters())
-                    except DeviceError:
+                    except Exception:           # noqa: BLE001
                         pass
                 else:
                     time.sleep(0.01)
+
+    def _warn(self, text: str, level: str = "error") -> None:
+        """Évite de répéter le même message toutes les 2 secondes."""
+        now = time.monotonic()
+        if text != getattr(self, "_last_msg", ("", 0))[0] or now - self._last_msg[1] > 15:
+            self._last_msg = (text, now)
+            self.message.emit(level, text)
 
     def _try_connect(self) -> None:
         if not DSP4x4.present():
@@ -134,9 +145,9 @@ class Controller(QObject):
             prog = self.dev.read_program()
             names = self._read_names()
             slot = self.dev.current_preset()
-        except DeviceError as e:
+        except Exception as e:      # noqa: BLE001
             self.dev.close()
-            self.message.emit("warn", str(e))
+            self._warn(str(e), "warn")
             return
         with self._wlock:
             self._writes.clear()       # rien d'ancien ne doit écraser l'état réel du DSP
@@ -151,6 +162,11 @@ class Controller(QObject):
         return [""] + raw
 
     def shutdown(self) -> None:
+        if self.tone_active and self.dev.connected:     # ne jamais laisser le générateur de bruit actif
+            try:
+                self.dev.test_tone(0, 17)
+            except Exception:  # noqa: BLE001
+                pass
         self._stop.set()
         self._thread.join(1.5)
         self.dev.close()
@@ -184,6 +200,8 @@ class Controller(QObject):
 
     def apply_program(self, new: Program, record: bool = True) -> None:
         """Remplace toute la configuration (preset PC, A/B, annuler…) en n'envoyant que les différences."""
+        if record and self._snap_timer.isActive():     # ranger d'abord l'édition en cours dans l'historique
+            self._snap_timer.stop(); self._commit_snapshot()
         old = self.prog
         if record:
             self._undo.append(old.clone()); self._redo.clear()
@@ -221,7 +239,9 @@ class Controller(QObject):
     def _loaded(self, prog: Program, push: bool) -> None:
         self.prog = prog
         self._committed = prog.clone()
+        self.solo, self._solo_saved = None, None
         self.programChanged.emit(prog)
+        self.loaded.emit()
 
     # --------------------------------------------------------------- tâches
     def job(self, fn: Callable[[DSP4x4], Any], cb: Callable[[Any], None] | None = None) -> None:
