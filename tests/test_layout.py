@@ -1,5 +1,5 @@
-"""Mise en page : chaque page, chaque style, 3 tailles de fenêtre — pas de chevauchement, de texte tronqué,
-d'élément coupé ou écrasé (le défilement d'une page trop haute est permis)."""
+﻿"""Mise en page : chaque page, chaque style, 3 tailles de fenÃªtre â€” pas de chevauchement, de texte tronquÃ©,
+d'Ã©lÃ©ment coupÃ© ou Ã©crasÃ© (le dÃ©filement d'une page trop haute est permis)."""
 import os, sys, json
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))); os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton, QAbstractButton, QComboBox, QScrollArea,
@@ -11,7 +11,7 @@ from studio.theme import load_fonts, THEMES; load_fonts()
 import studio.mainwindow as MW
 from studio.widgets import Themed
 MW.SETTINGS = ("AAMI-test", "DSP4x4 Studio layout tests")
-PAGES = ["console", "outputs", "inputs", "routing", "presets", "tools", "measure", "settings"]
+PAGES = ["console", "outputs", "inputs", "routing", "presets", "tools", "measure", "diag", "settings"]
 themes = list(THEMES)
 sizes = [(1180, 760), (1440, 900), (1920, 1080)]
 
@@ -43,13 +43,13 @@ def check(root, tag):
             continue
         name = f"{type(w).__name__}('{(text_of(w) or w.objectName() or '')[:30]}')"
         p = w.parentWidget()
-        # sortie du parent (coupé)
+        # sortie du parent (coupÃ©)
         if p and not isinstance(p, (QAbstractScrollArea,)) and p.objectName() != "qt_scrollarea_viewport" and not inside_scroll(w) and w.isWindow() is False:
             pr = p.rect(); g = w.geometry()
             if g.right() > pr.right() + 1 or g.bottom() > pr.bottom() + 1 or g.left() < -1 or g.top() < -1:
                 if type(p).__name__ not in ("QWidget",) or True:
-                    issues.append(f"COUPÉ {name} {g.getRect()} hors de {type(p).__name__} {pr.getRect()}")
-        # texte tronqué
+                    issues.append(f"COUPÃ‰ {name} {g.getRect()} hors de {type(p).__name__} {pr.getRect()}")
+        # texte tronquÃ©
         t = text_of(w)
         if t:
             fm = w.fontMetrics()
@@ -61,20 +61,20 @@ def check(root, tag):
             if isinstance(w, QCheckBox):
                 avail -= 22
             if need > avail + 2:
-                issues.append(f"TEXTE TRONQUÉ {name} besoin {need}px dispo {avail}px")
+                issues.append(f"TEXTE TRONQUÃ‰ {name} besoin {need}px dispo {avail}px")
             hneed = fm.height() * len(lines)
             if w.contentsRect().height() + 2 < hneed and not isinstance(w, QAbstractButton):
-                issues.append(f"TEXTE COUPÉ EN HAUTEUR {name} besoin {hneed}px dispo {w.contentsRect().height()}px")
+                issues.append(f"TEXTE COUPÃ‰ EN HAUTEUR {name} besoin {hneed}px dispo {w.contentsRect().height()}px")
         if isinstance(w, QComboBox) and w.count():
             need = max(w.fontMetrics().horizontalAdvance(w.itemText(i)) for i in range(w.count()))
             if need > w.width() - 28:
-                issues.append(f"LISTE TRONQUÉE {name}='{w.currentText()[:20]}' besoin {need}px dispo {w.width()-28}px")
-        # taille minimale non respectée (écrasé)
+                issues.append(f"LISTE TRONQUÃ‰E {name}='{w.currentText()[:20]}' besoin {need}px dispo {w.width()-28}px")
+        # taille minimale non respectÃ©e (Ã©crasÃ©)
         ms = w.minimumSizeHint()
         fixed = w.minimumHeight() == w.maximumHeight()
         if ms.isValid() and not fixed and (w.height() + 2 < ms.height()) and not inside_scroll(w):
-            issues.append(f"ÉCRASÉ {name} h={w.height()} < min {ms.height()}")
-    # chevauchement entre frères visibles
+            issues.append(f"Ã‰CRASÃ‰ {name} h={w.height()} < min {ms.height()}")
+    # chevauchement entre frÃ¨res visibles
     for p in [root] + root.findChildren(QWidget):
         if not p.isVisible():
             continue
@@ -106,5 +106,6 @@ for th in themes:
 QSettings(*MW.SETTINGS).clear()
 for k, v in problems.items():
     print(k, v)
-assert not problems, f"{len(problems)} page(s) avec défauts de mise en page"
+assert not problems, f"{len(problems)} page(s) avec dÃ©fauts de mise en page"
 print("MISE EN PAGE OK")
+

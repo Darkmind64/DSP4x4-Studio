@@ -1,49 +1,56 @@
-# Historique des versions
+﻿# Historique des versions
+
+## 1.4.0
+- **Etude du firmware officiel** (desassemblage ARM Cortex-M) : carte complete des commandes du DSP dans PROTOCOL.md
+  (commandes reconnues, codes ignores, commandes dangereuses). Build du firmware identifiee : 4x4MINI V010 20230511A.
+- **Nouvel onglet Diagnostic** (lecture seule) : bloc d'info etendu (0x52, donne la version exacte du firmware),
+  octet d'etat indexe (0x50) et visualiseur hexa de la memoire systeme (0x19). Aucune ecriture n'est emise sur l'appareil.
 
 ## 1.3.1
-- **Mise en page vérifiée** sur toutes les pages, tous les styles et 3 tailles de fenêtre (1180×760, 1440×900, 1920×1080) :
-  plus d'éléments écrasés, qui se chevauchent ou dont le texte est coupé.
-- Les pages défilent si la fenêtre est trop basse au lieu d'être écrasées ; sur un écran bas, la Console replie
+- **Mise en page vÃ©rifiÃ©e** sur toutes les pages, tous les styles et 3 tailles de fenÃªtre (1180Ã—760, 1440Ã—900, 1920Ã—1080) :
+  plus d'Ã©lÃ©ments Ã©crasÃ©s, qui se chevauchent ou dont le texte est coupÃ©.
+- Les pages dÃ©filent si la fenÃªtre est trop basse au lieu d'Ãªtre Ã©crasÃ©es ; sur un Ã©cran bas, la Console replie
   la liste des 7 bandes (les bandes restent sur la courbe).
-- Barre du haut adaptative : libellés raccourcis quand la fenêtre est étroite (texte complet en info-bulle).
-- Réglages réorganisés en grille, textes longs à la ligne ; flèches des listes et compteurs visibles dans tous les styles.
-- Bandeaux des styles Grande console et Hi-fi rétro moins hauts ; dock du style Verre dépoli plus compact.
-- Test automatique de mise en page ajouté (exécuté aussi sur GitHub).
+- Barre du haut adaptative : libellÃ©s raccourcis quand la fenÃªtre est Ã©troite (texte complet en info-bulle).
+- RÃ©glages rÃ©organisÃ©s en grille, textes longs Ã  la ligne ; flÃ¨ches des listes et compteurs visibles dans tous les styles.
+- Bandeaux des styles Grande console et Hi-fi rÃ©tro moins hauts ; dock du style Verre dÃ©poli plus compact.
+- Test automatique de mise en page ajoutÃ© (exÃ©cutÃ© aussi sur GitHub).
 
 ## 1.3.0
-- **Vumètres corrigés** : niveau lu sur 24 bits (l'octet fort était ignoré) et 0 dB = écrêtage réel du DSP.
-  L'alerte saturation se déclenchait environ 7 dB trop tôt et pouvait manquer un vrai écrêtage.
-- **Voyants LIMIT** (limiteur en action) et **CLIP** sur les tranches, d'après les indicateurs du DSP ;
-  saturation des entrées signalée par l'indicateur dédié.
-- **Home Assistant** : capteurs « Limiteur actif » et « Signal présent » (coupé après 60 s de silence,
-  pratique pour allumer / éteindre l'ampli).
-- **Noms des voies gardés dans le DSP** (8 caractères) : ils suivent le preset et se retrouvent sur un autre PC.
-- **Unité d'affichage du délai** (ms, mètres, pieds) enregistrée dans le DSP.
-- **Lecture des presets sans les rappeler** (vérifié sur l'appareil) : comparaison et sauvegarde complète
+- **VumÃ¨tres corrigÃ©s** : niveau lu sur 24 bits (l'octet fort Ã©tait ignorÃ©) et 0 dB = Ã©crÃªtage rÃ©el du DSP.
+  L'alerte saturation se dÃ©clenchait environ 7 dB trop tÃ´t et pouvait manquer un vrai Ã©crÃªtage.
+- **Voyants LIMIT** (limiteur en action) et **CLIP** sur les tranches, d'aprÃ¨s les indicateurs du DSP ;
+  saturation des entrÃ©es signalÃ©e par l'indicateur dÃ©diÃ©.
+- **Home Assistant** : capteurs Â« Limiteur actif Â» et Â« Signal prÃ©sent Â» (coupÃ© aprÃ¨s 60 s de silence,
+  pratique pour allumer / Ã©teindre l'ampli).
+- **Noms des voies gardÃ©s dans le DSP** (8 caractÃ¨res) : ils suivent le preset et se retrouvent sur un autre PC.
+- **UnitÃ© d'affichage du dÃ©lai** (ms, mÃ¨tres, pieds) enregistrÃ©e dans le DSP.
+- **Lecture des presets sans les rappeler** (vÃ©rifiÃ© sur l'appareil) : comparaison et sauvegarde complÃ¨te
   sans coupure ni changement de son.
-- PROTOCOL.md complété (vumètres, présence de signal, mémoire système, nouvelles commandes).
+- PROTOCOL.md complÃ©tÃ© (vumÃ¨tres, prÃ©sence de signal, mÃ©moire systÃ¨me, nouvelles commandes).
 
 ## 1.2.0
-- **Mise à jour automatique** : vérification au démarrage (une fois par jour) des releases GitHub, installation silencieuse
-  et relance de l'appli ; réglages et presets conservés. Case à cocher et bouton « Vérifier maintenant » dans Réglages.
-- **Historique des enregistrements** : chaque « Enregistrer dans le DSP » est archivé, daté, sur le PC
-  (300 derniers) ; on peut le recharger ou le comparer au réglage actuel.
-- **Mesure avant / après** : après l'égalisation automatique, la réponse mesurée et la réponse calculée après correction
-  sont affichées et conservées, et reprises dans la fiche d'installation PDF.
-- **Rapports de plantage** : journal de fonctionnement, rapport détaillé en cas d'erreur (copie en un clic).
+- **Mise Ã  jour automatique** : vÃ©rification au dÃ©marrage (une fois par jour) des releases GitHub, installation silencieuse
+  et relance de l'appli ; rÃ©glages et presets conservÃ©s. Case Ã  cocher et bouton Â« VÃ©rifier maintenant Â» dans RÃ©glages.
+- **Historique des enregistrements** : chaque Â« Enregistrer dans le DSP Â» est archivÃ©, datÃ©, sur le PC
+  (300 derniers) ; on peut le recharger ou le comparer au rÃ©glage actuel.
+- **Mesure avant / aprÃ¨s** : aprÃ¨s l'Ã©galisation automatique, la rÃ©ponse mesurÃ©e et la rÃ©ponse calculÃ©e aprÃ¨s correction
+  sont affichÃ©es et conservÃ©es, et reprises dans la fiche d'installation PDF.
+- **Rapports de plantage** : journal de fonctionnement, rapport dÃ©taillÃ© en cas d'erreur (copie en un clic).
 - Installation par utilisateur (plus de demande d'administrateur).
 - Tests automatiques et construction de l'installeur sur GitHub Actions.
-- Correction : un enregistrement refusé par le DSP n'est plus annoncé comme réussi.
+- Correction : un enregistrement refusÃ© par le DSP n'est plus annoncÃ© comme rÃ©ussi.
 
 ## 1.1.0
-- 4 styles : Grande console, Verre dépoli, Tactile, Hi-fi rétro.
+- 4 styles : Grande console, Verre dÃ©poli, Tactile, Hi-fi rÃ©tro.
 - Alignement automatique des haut-parleurs, auto-EQ multi-positions, import REW / Equalizer APO, alerte saturation,
-  comparaison de deux réglages, écoute d'une bande, fiche d'installation PDF.
-- Courbes en cache, filtres Bessel exacts, démarrage plus rapide, installeur allégé.
+  comparaison de deux rÃ©glages, Ã©coute d'une bande, fiche d'installation PDF.
+- Courbes en cache, filtres Bessel exacts, dÃ©marrage plus rapide, installeur allÃ©gÃ©.
 
 ## 1.0.1
-- Corrections : ordre écritures / tâches, sauvegarde complète sûre, détection du débranchement, mute général, bouton USB,
+- Corrections : ordre Ã©critures / tÃ¢ches, sauvegarde complÃ¨te sÃ»re, dÃ©tection du dÃ©branchement, mute gÃ©nÃ©ral, bouton USB,
   historique d'annulation ; tests automatiques.
 
 ## 1.0.0
-- Première version.
+- PremiÃ¨re version.
+

@@ -25,6 +25,8 @@ SELECT_STORED = 0x24
 END_SYNC = 0x12
 METER = 0x40
 ACK = 0x01
+EXT_INFO = 0x52        # bloc d'info étendu (23 o), non utilisé par l'éditeur d'origine — lecture seule (firmware)
+STATUS_BYTE = 0x50     # octet d'état indexé — lecture seule (firmware)
 
 SET_NAME = 0x26
 STORE = 0x21

@@ -123,6 +123,22 @@ class DSP4x4:
     def system_block(self) -> bytes:
         return self.request([P.SYS_READ, 0, 0, 0x22], P.SYS_READ)[1:]     # adresse 0, 34 octets
 
+    # ------------------------------------------------- diagnostic (lecture seule)
+    # Commandes relevées dans le firmware (dispatcher 0x5900) comme purement lectrices,
+    # non utilisées par l'éditeur d'origine. Aucune écriture n'est émise.
+    def diag_ext(self) -> bytes:
+        """0x52 : bloc d'information étendu de 23 octets (echo 0x52 + 23 octets)."""
+        return self.request([P.EXT_INFO], P.EXT_INFO)[1:]
+
+    def diag_status(self, index: int) -> int:
+        """0x50 : lit un octet d'état indexé (le firmware renvoie un octet à l'index demandé)."""
+        return self.request([P.STATUS_BYTE, index & 0xFF], P.STATUS_BYTE)[1]
+
+    def sys_read(self, addr: int, length: int) -> bytes:
+        """0x19 : lit `length` octets (1..32) de la mémoire système à `addr` (0..0x7FFF)."""
+        length = max(1, min(int(length), 0x20))
+        return self.request([P.SYS_READ, addr & 0xFF, (addr >> 8) & 0xFF, length], P.SYS_READ)[1:]
+
     # ------------------------------------------------------------- écriture
     def set_gain(self, ch: int, raw: int) -> None:
         self.send([P.SET_GAIN, ch, *P.u16(P.clamp(raw, 0, P.GAIN_MAX))])

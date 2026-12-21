@@ -12,7 +12,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGridLayout,
                                QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
-                               QPushButton, QSpinBox, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                               QPlainTextEdit, QPushButton, QSpinBox, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from dsp4x4 import Program
 from dsp4x4 import protocol as P
@@ -465,3 +465,101 @@ class ToolsPage(Page):
         for o in range(4):
             self.l_out.setItemText(o, self.win.display_name(4 + o))
         self._calc()
+
+
+# =============================================================== Diagnostic
+def _hexdump(data: bytes, base: int = 0) -> str:
+    out = []
+    for i in range(0, len(data), 16):
+        row = data[i:i + 16]
+        hexs = " ".join(f"{b:02x}" for b in row)
+        asc = "".join(chr(b) if 32 <= b < 127 else "." for b in row)
+        out.append(f"{base + i:04x}  {hexs:<47}  {asc}")
+    return "\n".join(out)
+
+
+class DiagnosticPage(Page):
+    """Outils de lecture bas niveau (lecture seule). Aucune commande d'écriture n'est émise :
+    les opcodes utilisés (0x52, 0x50, 0x19) sont ceux que le firmware traite comme de simples lectures."""
+
+    def __init__(self, ed, win):
+        super().__init__(ed, win)
+        v = QVBoxLayout(self); v.setContentsMargins(16, 16, 16, 16); v.setSpacing(10)
+        v.addWidget(label("Diagnostic", "h1"))
+        v.addWidget(label("Lecture seule : interroge le DSP avec les commandes d'information du firmware "
+                          "(0x52, 0x50, 0x19) non exploitées par l'éditeur d'origine. Rien n'est écrit sur l'appareil.",
+                          "muted"))
+        v.addWidget(self._ext_card())
+        v.addWidget(self._status_card())
+        v.addWidget(self._sys_card())
+        v.addStretch()
+
+    def _mono(self, h=96):
+        t = QPlainTextEdit(); t.setReadOnly(True); t.setFixedHeight(h)
+        f = t.font(); f.setFamily("Consolas"); f.setStyleHint(f.StyleHint.Monospace); t.setFont(f)
+        return t
+
+    def _busy(self, btn):
+        if not self.ctl.dev.connected:
+            self.win.toast("warn", "DSP non connecté"); return False
+        btn.setEnabled(False); return True
+
+    # ---- 0x52 : bloc étendu 23 octets
+    def _ext_card(self):
+        w = card(); l = QVBoxLayout(w); l.setContentsMargins(18, 16, 18, 16); l.setSpacing(8)
+        l.addWidget(label("Bloc d'information étendu — commande 0x52 (23 octets)", "title"))
+        self.ext_out = self._mono(72)
+        b = QPushButton("Lire 0x52"); b.setObjectName("primary")
+        b.clicked.connect(lambda: self._busy(b) and self.ctl.job(
+            lambda d: d.diag_ext(), lambda r: self._done(b, self.ext_out, r)))
+        l.addWidget(b, 0, Qt.AlignLeft); l.addWidget(self.ext_out)
+        return w
+
+    # ---- 0x50 : octet d'état indexé
+    def _status_card(self):
+        w = card(); l = QVBoxLayout(w); l.setContentsMargins(18, 16, 18, 16); l.setSpacing(8)
+        l.addWidget(label("Octet d'état indexé — commande 0x50", "title"))
+        r = QHBoxLayout()
+        self.st_idx = QSpinBox(); self.st_idx.setRange(0, 255); self.st_idx.setPrefix("index ")
+        b = QPushButton("Lire 0x50"); b.setObjectName("primary")
+        self.st_out = label("—", "title")
+        b.clicked.connect(lambda: self._busy(b) and self.ctl.job(
+            lambda d, i=self.st_idx.value(): d.diag_status(i),
+            lambda v: self._status_done(b, v)))
+        r.addWidget(self.st_idx); r.addWidget(b); r.addSpacing(12); r.addWidget(self.st_out); r.addStretch()
+        l.addLayout(r)
+        return w
+
+    def _status_done(self, btn, v):
+        btn.setEnabled(True)
+        self.st_out.setText("erreur" if isinstance(v, Exception)
+                            else f"0x{v:02x}  ({v}, {v:08b})")
+
+    # ---- 0x19 : mémoire système
+    def _sys_card(self):
+        w = card(); l = QVBoxLayout(w); l.setContentsMargins(18, 16, 18, 16); l.setSpacing(8)
+        l.addWidget(label("Mémoire système — commande 0x19 (EEPROM 32 Ko)", "title"))
+        r = QHBoxLayout()
+        self.sys_addr = QSpinBox(); self.sys_addr.setRange(0, 0x7FFF); self.sys_addr.setDisplayIntegerBase(16)
+        self.sys_addr.setPrefix("0x"); self.sys_addr.setSingleStep(0x100)
+        self.sys_len = QSpinBox(); self.sys_len.setRange(1, 32); self.sys_len.setValue(32); self.sys_len.setPrefix("len ")
+        b = QPushButton("Lire 0x19"); b.setObjectName("primary")
+        b.clicked.connect(lambda: self._busy(b) and self.ctl.job(
+            lambda d, a=self.sys_addr.value(), n=self.sys_len.value(): (a, d.sys_read(a, n)),
+            lambda r: self._sys_done(b, r)))
+        r.addWidget(label("Adresse")); r.addWidget(self.sys_addr)
+        r.addWidget(self.sys_len); r.addWidget(b); r.addStretch()
+        l.addLayout(r)
+        self.sys_out = self._mono(120); l.addWidget(self.sys_out)
+        return w
+
+    def _sys_done(self, btn, r):
+        btn.setEnabled(True)
+        if isinstance(r, Exception):
+            self.sys_out.setPlainText("erreur : " + str(r)); return
+        addr, data = r
+        self.sys_out.setPlainText(_hexdump(bytes(data), addr))
+
+    def _done(self, btn, out, r):
+        btn.setEnabled(True)
+        out.setPlainText("erreur : " + str(r) if isinstance(r, Exception) else _hexdump(bytes(r)))

@@ -19,7 +19,7 @@ from .integrations import ClipWatch, KnobReader, Master, MqttBridge, SignalWatch
 from .updater import Updater, run_installer
 from .measure import MeasurePage
 from .pages_main import ConsolePage, InputsPage, OutputsPage, RoutingPage, Page
-from .pages_tools import PresetsPage, ToolsPage, slot_name
+from .pages_tools import DiagnosticPage, PresetsPage, ToolsPage, slot_name
 from . import skins
 from .theme import FAMILIES, THEMES, qss
 from .widgets import NavButton, Themed, card, label
@@ -200,7 +200,8 @@ class MainWindow(QMainWindow):
         spec = [("console", "Console", "mix", ConsolePage), ("outputs", "Sorties", "out", OutputsPage),
                 ("inputs", "Entrées", "in", InputsPage), ("routing", "Routage", "route", RoutingPage),
                 ("presets", "Presets", "preset", PresetsPage), ("tools", "Assistants", "tools", ToolsPage),
-                ("measure", "Mesure", "measure", MeasurePage)]
+                ("measure", "Mesure", "measure", MeasurePage),
+                ("diag", "Diagnostic", "settings", DiagnosticPage)]
         for key, text, icon, cls in spec:
             self._add_page(key, text, icon, cls(self.ed, self), sl)
         sl.addStretch()

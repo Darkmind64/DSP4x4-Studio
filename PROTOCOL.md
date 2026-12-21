@@ -120,3 +120,37 @@ puis 4 structures Sortie (nom 8, matrice 2, mute/phase 2, LP freq 2 + type 2, HP
 ### 0x2c, 0x22
 - 2c : 00 27 0f 00 00 [verrou] 00 : 0x270f = 9999 (compteur, aussi dans l'en-tete .unt), octet 6 = verrouille.
 - 22 : ff 00 ... ff ... (table de 30 octets ; marqueur ff = debut de preset ; role exact inconnu).
+
+## Etude du firmware (2026-12-22) — carte complete des opcodes
+
+Firmware officiel Thomann extrait des updaters (`448459_...firmware_1.07.zip`, `555772_firmware_...mini_and_pro_v1.0.exe`).
+Image ARM Cortex-M, 0x10E00 octets, signature interne `4x4MINI V010 20230511A` (Mini) / `4x4MINIPRO V010 20230106A` (Pro).
+Repartiteur de commandes desassemble a 0x5900 : arbre binaire + deux tables de saut en ligne (plages 0x04-0x2e et 0x30-0x3d).
+C'est la liste faisant autorite de ce que l'appareil traite reellement ; tout le reste est ignore (renvoye au gestionnaire d'erreur 0x5bfc).
+
+### Commandes reconnues
+- 0x04 reboot, 0x08 **entre en bootloader** (+ efface des presets), 0x09, 0x0f.
+- 0x10 hello, 0x11, 0x12 fin de sync, 0x13 ident, 0x14 preset courant, 0x15 unite delai, 0x16, 0x19 lecture systeme, 0x1a ecriture systeme.
+- 0x20 recall, 0x21 store, 0x22, 0x23 **factory default**, 0x24 select stored, 0x25 bulk write, 0x26 nom preset,
+  0x27 read block, 0x28 read stored, 0x29 nom preset, 0x2a copy, 0x2c lock info, 0x2d unlock, 0x2e **lock PTS**, 0x2f fixe le code.
+- 0x30 comp, 0x31 LPF, 0x32 HPF, 0x33 PEQ, 0x34 gain, 0x35 mute, 0x36 phase, 0x38 delay, 0x39 tone, 0x3a matrice,
+  0x3b link, 0x3c bypass EQ, 0x3d nom voie, 0x3e gate, 0x3f, 0x40 vumetres.
+- **0x50** lecture d'un octet d'etat indexe (handler 0x6360) — non utilise par l'editeur.
+- **0x51** (handler 0x5e22).
+- **0x52** lecture d'un bloc d'info etendu de 23 octets (handler 0x6118) — non utilise par l'editeur ; l'updater DSP 408 l'appelle « extended version ».
+- **0x53** acces adresse sur 16 bits (handler 0x5f10).
+- 0x6a comportement au demarrage.
+- 0xa2, 0xa8, 0xb0, 0xb8, 0xbb : commandes reseau/service, verrouillees derriere un test `r3==0xFD` + drapeau « reseau active » = 0 sur l'ampli (inertes sur ce modele).
+
+### Codes ignores (no-op, sans effet)
+0x05-0x07, 0x0a-0x0e, 0x17, 0x18, 0x1b-0x1f, 0x2b, 0x37, et tout 0x41-0x4f, 0x54-0x69, 0x6b-0xa1, 0xa3-0xa7, 0xa9-0xaf, 0xb1-0xb7, 0xb9, 0xba, 0xbc+.
+
+### Garde d'acces
+Avant le switch, le firmware verifie l'etat d'adressage/verrou : quand l'unite n'est pas « adressee », seules 0x10/0x11/0x16 passent.
+
+### Commandes dangereuses (ne jamais envoyer a l'aveugle)
+- **0x08** : bascule en bootloader (PID 0x0904) et efface des presets. A l'origine de l'incident du 2026-12-21 ; recuperation par l'updater officiel (« Program OK !! »).
+- **0x23** factory default, **0xa2 / 0xa8** service/effacement/ecriture de page, **0x2e / 0x2f** verrou PTS (peut bloquer l'appareil).
+
+### Exploite dans DSP4x4 Studio (onglet Diagnostic, lecture seule)
+0x52 (bloc 23 o), 0x50 (octet indexe), 0x19 (memoire systeme). Aucune ecriture n'est emise.
