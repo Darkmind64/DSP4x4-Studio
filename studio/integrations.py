@@ -1,0 +1,199 @@
+"""Volume général, bouton USB (encodeur + clic), Home Assistant via MQTT."""
+from __future__ import annotations
+
+import json
+import threading
+import time
+
+import hid
+from PySide6.QtCore import QObject, Signal
+
+from dsp4x4 import protocol as P
+
+KNOB_IDS = [(0x1189, 0x8890)]          # bouton « LC_KEY » ; d'autres peuvent être ajoutés
+VOL_UP, VOL_DOWN, MUTE, PLAY = 0xE9, 0xEA, 0xE2, 0xCD
+
+
+class Master(QObject):
+    """Volume général = décalage commun appliqué aux 4 sorties (l'équilibre entre sorties est conservé)."""
+    changed = Signal(float, bool)
+
+    def __init__(self, editor, settings):
+        super().__init__()
+        self.ed, self.settings = editor, settings
+        self.db = float(settings.value("master/db", 0.0))
+        self.muted = False
+        self.step = float(settings.value("master/step", 1.0))
+
+    def set_db(self, db: float) -> None:
+        db = max(-60.0, min(12.0, db))
+        delta = db - self.db
+        if abs(delta) < 1e-6:
+            return
+        prog = self.ed.prog
+        for o in range(4):
+            g = P.gain_to_db(prog.outputs[o].gain) + delta
+            raw = P.db_to_gain(g)
+            prog.outputs[o].gain = raw
+            self.ed.ctl.write(("gain", 4 + o), "set_gain", 4 + o, raw)
+        self.db = db
+        self.settings.setValue("master/db", db)
+        self.ed.ctl.edited("gain")
+        self.changed.emit(self.db, self.muted)
+
+    def nudge(self, steps: int) -> None:
+        self.set_db(self.db + steps * self.step)
+
+    def set_mute(self, on: bool) -> None:
+        self.muted = on
+        for o in range(4):
+            self.ed.prog.outputs[o].mute = on
+            self.ed.ctl.write(("mute", 4 + o), "set_mute", 4 + o, on)
+        self.ed.ctl.edited("mute")
+        self.changed.emit(self.db, self.muted)
+
+    def toggle_mute(self) -> None:
+        self.set_mute(not self.muted)
+
+
+class KnobReader(QObject):
+    """Lit les rapports « Consumer Control » du bouton USB (non exclusif)."""
+    turned = Signal(int)
+    pressed = Signal()
+    status = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self._stop = threading.Event()
+        self._t: threading.Thread | None = None
+        self.last_raw = ""
+
+    def start(self):
+        if self._t and self._t.is_alive():
+            return
+        self._stop.clear()
+        self._t = threading.Thread(target=self._run, daemon=True)
+        self._t.start()
+
+    def stop(self):
+        self._stop.set()
+
+    @staticmethod
+    def find():
+        out = []
+        for vid, pid in KNOB_IDS:
+            for d in hid.enumerate(vid, pid):
+                if d["usage_page"] == 0x0C:
+                    out.append(d)
+        return out
+
+    def _run(self):
+        while not self._stop.is_set():
+            devs = self.find()
+            if not devs:
+                self.status.emit("Bouton USB non détecté")
+                time.sleep(2)
+                continue
+            h = hid.device()
+            try:
+                h.open_path(devs[0]["path"])
+            except OSError:
+                self.status.emit("Bouton USB occupé")
+                time.sleep(2)
+                continue
+            self.status.emit("Bouton USB connecté")
+            prev = 0
+            try:
+                while not self._stop.is_set():
+                    r = h.read(16, 200)
+                    if not r:
+                        continue
+                    self.last_raw = bytes(r).hex(" ")
+                    usage = (r[1] | (r[2] << 8)) if len(r) >= 3 else r[-1]
+                    if usage and usage != prev:
+                        if usage == VOL_UP:
+                            self.turned.emit(1)
+                        elif usage == VOL_DOWN:
+                            self.turned.emit(-1)
+                        elif usage in (MUTE, PLAY):
+                            self.pressed.emit()
+                    prev = usage if usage in (MUTE, PLAY) else 0
+            except OSError:
+                pass
+            finally:
+                h.close()
+
+
+class MqttBridge(QObject):
+    """Expose volume, mute et preset à Home Assistant (découverte automatique MQTT)."""
+    status = Signal(str)
+    command = Signal(str, str)      # type, valeur (exécutés dans le fil Qt)
+
+    BASE = "dsp4x4studio"
+
+    def __init__(self):
+        super().__init__()
+        self.client = None
+        self.connected = False
+
+    def start(self, host, port, user, password):
+        self.stop()
+        try:
+            import paho.mqtt.client as mqtt
+        except ImportError:
+            self.status.emit("Module paho-mqtt absent"); return
+        c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="dsp4x4studio")
+        if user:
+            c.username_pw_set(user, password or None)
+        c.will_set(f"{self.BASE}/availability", "offline", retain=True)
+        c.on_connect = self._on_connect
+        c.on_message = lambda cl, ud, msg: self.command.emit(msg.topic.split("/")[-2], msg.payload.decode())
+        c.on_disconnect = lambda *a: (setattr(self, "connected", False), self.status.emit("MQTT déconnecté"))
+        try:
+            c.connect_async(host, int(port), 30)
+            c.loop_start()
+        except Exception as e:  # noqa: BLE001
+            self.status.emit(f"MQTT : {e}"); return
+        self.client = c
+
+    def stop(self):
+        if self.client:
+            try:
+                self.client.publish(f"{self.BASE}/availability", "offline", retain=True)
+                self.client.loop_stop(); self.client.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+        self.client = None
+        self.connected = False
+
+    def _on_connect(self, c, ud, flags, rc, props=None):
+        if rc != 0:
+            self.status.emit(f"MQTT refusé ({rc})"); return
+        self.connected = True
+        b = self.BASE
+        dev = {"identifiers": ["dsp4x4studio"], "name": "DSP 4x4 Mini", "manufacturer": "the t.racks", "model": "DSP 4x4 Mini",
+               "sw_version": "DSP4x4 Studio"}
+        av = {"availability_topic": f"{b}/availability"}
+        cfgs = {
+            "number/dsp4x4/volume": dict(name="Volume", unique_id="dsp4x4_volume", command_topic=f"{b}/volume/set",
+                                         state_topic=f"{b}/state", value_template="{{ value_json.volume }}",
+                                         min=-60, max=12, step=0.5, unit_of_measurement="dB", icon="mdi:volume-high"),
+            "switch/dsp4x4/mute": dict(name="Mute", unique_id="dsp4x4_mute", command_topic=f"{b}/mute/set",
+                                       state_topic=f"{b}/state", value_template="{{ 'ON' if value_json.mute else 'OFF' }}",
+                                       icon="mdi:volume-off"),
+            "select/dsp4x4/preset": dict(name="Preset", unique_id="dsp4x4_preset", command_topic=f"{b}/preset/set",
+                                         state_topic=f"{b}/state", value_template="{{ value_json.preset }}",
+                                         options=["F00"] + [f"U{i:02d}" for i in range(1, 31)], icon="mdi:tune"),
+        }
+        for path, cfg in cfgs.items():
+            cfg.update(av); cfg["device"] = dev
+            c.publish(f"homeassistant/{path}/config", json.dumps(cfg), retain=True)
+        c.publish(f"{b}/availability", "online", retain=True)
+        for t in ("volume", "mute", "preset"):
+            c.subscribe(f"{b}/{t}/set")
+        self.status.emit("MQTT connecté — entités publiées dans Home Assistant")
+
+    def publish_state(self, volume, mute, slot):
+        if self.client and self.connected:
+            self.client.publish(f"{self.BASE}/state", json.dumps(
+                {"volume": round(volume, 1), "mute": mute, "preset": "F00" if slot == 0 else f"U{slot:02d}"}), retain=True)

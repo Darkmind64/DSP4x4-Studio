@@ -1,0 +1,343 @@
+"""Fenêtre principale de DSP4x4 Studio."""
+from __future__ import annotations
+
+from PySide6.QtCore import QRectF, QSettings, Qt, QTimer
+from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout,
+                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QProgressBar, QPushButton,
+                               QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
+
+from dsp4x4 import protocol as P
+
+from . import __version__
+from .controller import Controller
+from .edit import Editor
+from .integrations import KnobReader, Master, MqttBridge
+from .measure import MeasurePage
+from .pages_main import ConsolePage, InputsPage, OutputsPage, RoutingPage, Page
+from .pages_tools import PresetsPage, ToolsPage, slot_name
+from .theme import THEMES, qss
+from .widgets import NavButton, Themed, card, label
+
+
+def app_icon(accent="#3DD6F5") -> QIcon:
+    pm = QPixmap(128, 128); pm.fill(Qt.transparent)
+    p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen); p.setBrush(QColor("#0B0E13")); p.drawRoundedRect(QRectF(4, 4, 120, 120), 28, 28)
+    p.setPen(QPen(QColor(accent), 10, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)); p.setBrush(Qt.NoBrush)
+    path = QPainterPath(); path.moveTo(24, 82); path.lineTo(46, 46); path.lineTo(66, 72); path.lineTo(86, 34); path.lineTo(104, 60)
+    p.drawPath(path); p.end()
+    return QIcon(pm)
+
+
+class SettingsPage(Page):
+    def __init__(self, ed, win):
+        super().__init__(ed, win)
+        s = win.settings
+        v = QVBoxLayout(self); v.setContentsMargins(16, 16, 16, 16); v.setSpacing(14)
+        v.addWidget(label("Réglages", "h1"))
+        row = QHBoxLayout(); row.setSpacing(14)
+        # thèmes
+        tc = card(); tl = QVBoxLayout(tc); tl.setContentsMargins(16, 14, 16, 14)
+        tl.addWidget(label("Thème", "title"))
+        self.themes = QButtonGroup(self)
+        for name, t in THEMES.items():
+            b = QPushButton(f"  {name}"); b.setCheckable(True)
+            pm = QPixmap(36, 18); pm.fill(Qt.transparent); pp = QPainter(pm); pp.setRenderHint(QPainter.Antialiasing)
+            pp.setBrush(QColor(t.bg)); pp.setPen(QColor(t.border)); pp.drawRoundedRect(0, 0, 35, 17, 4, 4)
+            pp.setBrush(QColor(t.accent)); pp.setPen(Qt.NoPen); pp.drawEllipse(20, 3, 12, 12); pp.end()
+            b.setIcon(QIcon(pm)); b.setIconSize(pm.size()); b.setStyleSheet("text-align:left")
+            self.themes.addButton(b); tl.addWidget(b)
+            if name == win.theme.name:
+                b.setChecked(True)
+            b.clicked.connect(lambda _, n=name: win.set_theme(n))
+        tl.addStretch()
+        row.addWidget(tc)
+        # bouton USB + volume
+        kc = card(); kl = QGridLayout(kc); kl.setContentsMargins(16, 14, 16, 14)
+        kl.addWidget(label("Volume général et bouton USB", "title"), 0, 0, 1, 2)
+        kl.addWidget(label("Le volume général décale ensemble les 4 sorties\n(l'équilibre entre elles est conservé).", "muted"), 1, 0, 1, 2)
+        self.k_on = QCheckBox("Piloter avec le bouton USB (encodeur + clic = mute)")
+        self.k_on.setChecked(s.value("knob/enabled", True, type=bool))
+        self.step = QDoubleSpinBox(); self.step.setRange(0.5, 6); self.step.setSingleStep(0.5); self.step.setSuffix(" dB par cran")
+        self.step.setValue(win.master.step)
+        self.k_status = label("", "muted")
+        kl.addWidget(self.k_on, 2, 0, 1, 2); kl.addWidget(label("Pas"), 3, 0); kl.addWidget(self.step, 3, 1)
+        kl.addWidget(self.k_status, 4, 0, 1, 2)
+        kl.addWidget(label("Windows réagit aussi aux touches volume du bouton : si besoin,\nreprogramme-le sur d'autres touches avec son logiciel.", "muted"), 5, 0, 1, 2)
+        kl.setRowStretch(6, 1)
+        row.addWidget(kc, 1)
+        # MQTT
+        mc = card(); ml = QGridLayout(mc); ml.setContentsMargins(16, 14, 16, 14)
+        ml.addWidget(label("Home Assistant (MQTT)", "title"), 0, 0, 1, 2)
+        self.m_on = QCheckBox("Activer"); self.m_on.setChecked(s.value("mqtt/enabled", False, type=bool))
+        self.m_host = QLineEdit(s.value("mqtt/host", "homeassistant.local"))
+        self.m_port = QSpinBox(); self.m_port.setRange(1, 65535); self.m_port.setValue(int(s.value("mqtt/port", 1883)))
+        self.m_user = QLineEdit(s.value("mqtt/user", ""))
+        self.m_pass = QLineEdit(s.value("mqtt/password", "")); self.m_pass.setEchoMode(QLineEdit.Password)
+        for i, (t, w) in enumerate((("Serveur", self.m_host), ("Port", self.m_port), ("Utilisateur", self.m_user), ("Mot de passe", self.m_pass)), 2):
+            ml.addWidget(label(t), i, 0); ml.addWidget(w, i, 1)
+        ml.addWidget(self.m_on, 1, 0, 1, 2)
+        b = QPushButton("Connecter"); b.setObjectName("primary"); ml.addWidget(b, 6, 0, 1, 2)
+        self.m_status = label("", "muted"); ml.addWidget(self.m_status, 7, 0, 1, 2)
+        ml.addWidget(label("Entités créées : Volume (dB), Mute, Preset.", "muted"), 8, 0, 1, 2)
+        ml.setRowStretch(9, 1)
+        row.addWidget(mc, 1)
+        v.addLayout(row)
+        v.addWidget(label(f"DSP4x4 Studio {__version__} · protocole décodé le 21/12/2026 · Davy Eprinchard A.A.M.I", "muted"))
+        v.addStretch()
+        self.k_on.toggled.connect(win.set_knob)
+        self.step.valueChanged.connect(lambda x: (setattr(win.master, "step", x), s.setValue("master/step", x)))
+        b.clicked.connect(self._mqtt)
+        win.knob.status.connect(self.k_status.setText)
+        win.mqtt.status.connect(self.m_status.setText)
+
+    def _mqtt(self):
+        s = self.win.settings
+        for k, w in (("host", self.m_host), ("user", self.m_user), ("password", self.m_pass)):
+            s.setValue(f"mqtt/{k}", w.text())
+        s.setValue("mqtt/port", self.m_port.value()); s.setValue("mqtt/enabled", self.m_on.isChecked())
+        if self.m_on.isChecked():
+            self.win.mqtt.start(self.m_host.text(), self.m_port.value(), self.m_user.text(), self.m_pass.text())
+        else:
+            self.win.mqtt.stop(); self.m_status.setText("MQTT désactivé")
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.settings = QSettings("AAMI", "DSP4x4 Studio")
+        self.theme = THEMES.get(self.settings.value("theme", "Nocturne"), THEMES["Nocturne"])
+        Themed.theme = self.theme
+        QApplication.instance().setStyleSheet(qss(self.theme))
+        self.setWindowTitle("DSP4x4 Studio")
+        self.setWindowIcon(app_icon(self.theme.accent))
+        self.resize(1440, 900)
+        self.setMinimumSize(1180, 760)
+        self.ctl = Controller()
+        self.ed = Editor(self.ctl, self.settings)
+        self.master = Master(self.ed, self.settings)
+        self.knob = KnobReader()
+        self.mqtt = MqttBridge()
+        self.slot = 0
+        self.names = [""] * 31
+
+        root = QWidget(); root.setObjectName("root"); self.setCentralWidget(root)
+        outer = QVBoxLayout(root); outer.setContentsMargins(0, 0, 0, 0); outer.setSpacing(0)
+        outer.addWidget(self._topbar())
+        body = QHBoxLayout(); body.setContentsMargins(0, 0, 0, 0); body.setSpacing(0)
+        side = QFrame(); side.setObjectName("sidebar"); side.setFixedWidth(84)
+        sl = QVBoxLayout(side); sl.setContentsMargins(8, 12, 8, 12); sl.setSpacing(4)
+        self.stack = QStackedWidget()
+        self.pages: dict[str, Page] = {}
+        self.nav = QButtonGroup(self)
+        spec = [("console", "Console", "mix", ConsolePage), ("outputs", "Sorties", "out", OutputsPage),
+                ("inputs", "Entrées", "in", InputsPage), ("routing", "Routage", "route", RoutingPage),
+                ("presets", "Presets", "preset", PresetsPage), ("tools", "Assistants", "tools", ToolsPage),
+                ("measure", "Mesure", "measure", MeasurePage)]
+        for key, text, icon, cls in spec:
+            self._add_page(key, text, icon, cls(self.ed, self), sl)
+        sl.addStretch()
+        self._add_page("settings", "Réglages", "settings", SettingsPage(self.ed, self), sl)
+        body.addWidget(side); body.addWidget(self.stack, 1)
+        outer.addLayout(body, 1)
+        self.toast_lbl = QLabel(self); self.toast_lbl.hide()
+        self.toast_timer = QTimer(self, singleShot=True, interval=3500, timeout=self.toast_lbl.hide)
+        self.prog_bar = QProgressBar(self); self.prog_bar.hide(); self.prog_bar.setFixedWidth(320)
+
+        # signaux
+        self.ctl.connectionChanged.connect(self._conn)
+        self.ctl.programChanged.connect(lambda p: self.refresh_all())
+        self.ctl.paramChanged.connect(self._param)
+        self.ctl.message.connect(self.toast)
+        self.ctl.presetNames.connect(self._names)
+        self.ctl.currentSlot.connect(self._slot)
+        self.ctl.undoState.connect(lambda u, r: (self.b_undo.setEnabled(u), self.b_redo.setEnabled(r)))
+        self.ctl.progress.connect(self._progress)
+        self.master.changed.connect(self._master_ui)
+        self.knob.turned.connect(self.master.nudge)
+        self.knob.pressed.connect(self.master.toggle_mute)
+        self.mqtt.command.connect(self._mqtt_cmd)
+        self._refresh_timer = QTimer(self, singleShot=True, interval=80, timeout=self._refresh_current)
+        self._state_timer = QTimer(self, interval=2000, timeout=self._publish_state); self._state_timer.start()
+        QShortcut(QKeySequence.Undo, self, self.ctl.undo)
+        QShortcut(QKeySequence("Ctrl+Y"), self, self.ctl.redo)
+        QShortcut(QKeySequence("Ctrl+Shift+Z"), self, self.ctl.redo)
+        QShortcut(QKeySequence.Save, self, self._store_dialog)
+        for i in range(8):
+            QShortcut(QKeySequence(f"Ctrl+{i + 1}"), self, lambda i=i: self.nav.buttons()[i].click())
+        if self.settings.value("knob/enabled", True, type=bool):
+            self.knob.start()
+        if self.settings.value("mqtt/enabled", False, type=bool):
+            s = self.settings
+            self.mqtt.start(s.value("mqtt/host", ""), int(s.value("mqtt/port", 1883)), s.value("mqtt/user", ""), s.value("mqtt/password", ""))
+        self.go("console")
+        self.refresh_all()
+        geo = self.settings.value("geometry")
+        if geo:
+            self.restoreGeometry(geo)
+
+    # ------------------------------------------------------------ structure
+    def _add_page(self, key, text, icon, page, lay):
+        b = NavButton(text, icon); self.nav.addButton(b); lay.addWidget(b, 0, Qt.AlignHCenter)
+        b.clicked.connect(lambda _, k=key: self.go(k))
+        self.pages[key] = page
+        self.stack.addWidget(page)
+        page._nav = b
+
+    def _topbar(self):
+        bar = QFrame(); bar.setObjectName("topbar"); bar.setFixedHeight(58)
+        h = QHBoxLayout(bar); h.setContentsMargins(18, 0, 18, 0); h.setSpacing(12)
+        logo = QLabel(); logo.setPixmap(app_icon(self.theme.accent).pixmap(26, 26)); self.logo = logo
+        h.addWidget(logo)
+        t = label("DSP4x4 Studio", "h1"); t.setStyleSheet("font-size:17px"); h.addWidget(t)
+        self.chip_dev = label("● Recherche du DSP…", "chip"); h.addWidget(self.chip_dev)
+        self.chip_preset = QPushButton("Preset —"); self.chip_preset.setToolTip("Aller aux presets")
+        self.chip_preset.clicked.connect(lambda: self.go("presets")); h.addWidget(self.chip_preset)
+        h.addSpacing(10)
+        h.addWidget(label("Volume", "muted"))
+        self.b_vdn = QPushButton("−"); self.b_vup = QPushButton("+")
+        self.vol = label("0.0 dB", "value")
+        self.b_vmute = QPushButton("Mute"); self.b_vmute.setCheckable(True); self.b_vmute.setObjectName("mute")
+        for b in (self.b_vdn, self.b_vup):
+            b.setFixedWidth(34)
+        h.addWidget(self.b_vdn); h.addWidget(self.vol); h.addWidget(self.b_vup); h.addWidget(self.b_vmute)
+        self.b_vdn.clicked.connect(lambda: self.master.nudge(-1))
+        self.b_vup.clicked.connect(lambda: self.master.nudge(1))
+        self.b_vmute.clicked.connect(lambda on: self.master.set_mute(on))
+        h.addStretch()
+        self.ab = QButtonGroup(self)
+        for s in ("A", "B"):
+            b = QPushButton(s); b.setCheckable(True); b.setFixedWidth(40); b.setToolTip("Comparer deux réglages")
+            self.ab.addButton(b); h.addWidget(b)
+            b.clicked.connect(lambda _, s=s: self.ctl.ab_switch(s))
+            if s == "A":
+                b.setChecked(True)
+        self.b_undo = QPushButton("Annuler"); self.b_undo.setEnabled(False); self.b_undo.clicked.connect(self.ctl.undo)
+        self.b_redo = QPushButton("Rétablir"); self.b_redo.setEnabled(False); self.b_redo.clicked.connect(self.ctl.redo)
+        h.addWidget(self.b_undo); h.addWidget(self.b_redo)
+        b = QPushButton("Enregistrer dans le DSP"); b.setObjectName("primary"); b.clicked.connect(self._store_dialog)
+        h.addWidget(b)
+        return bar
+
+    # -------------------------------------------------------------- navigation
+    def go(self, key, arg=None):
+        cur = self.stack.currentWidget()
+        if hasattr(cur, "leave"):
+            cur.leave()
+        page = self.pages[key]
+        page._nav.setChecked(True)
+        self.stack.setCurrentWidget(page)
+        page.refresh()
+        if key == "inputs" and arg is not None:
+            page.focus(arg)
+
+    def refresh_all(self):
+        self._refresh_current()
+
+    def _refresh_current(self):
+        self.stack.currentWidget().refresh()
+
+    def _param(self, what):
+        self._refresh_timer.start()
+
+    # ------------------------------------------------------------------ noms
+    def display_name(self, ch: int) -> str:
+        n = self.settings.value(f"names/{ch}", "")
+        return n or (P.IN_NAMES + P.OUT_NAMES)[ch]
+
+    def set_display_name(self, ch: int, name: str, refresh=True):
+        self.settings.setValue(f"names/{ch}", name.strip())
+        if refresh:
+            self.refresh_all()
+
+    # ------------------------------------------------------------------ état
+    def _conn(self, ok, info):
+        col = self.theme.ok if ok else self.theme.danger
+        self.chip_dev.setText(f"<span style='color:{col}'>●</span> " + (f"{info} · USB" if ok else "DSP non connecté"))
+        if ok:
+            self.toast("ok", f"Connecté à {info}")
+
+    def _names(self, names):
+        self.names = names
+        self._slot(self.slot)
+
+    def _slot(self, s):
+        self.slot = s
+        n = "Preset d'usine" if s == 0 else (self.names[s] if s < len(self.names) else "")
+        self.chip_preset.setText(f"Preset  {slot_name(s)}  {n}")
+
+    def _master_ui(self, db, muted):
+        self.vol.setText(f"{db:+.1f} dB")
+        self.b_vmute.setChecked(muted)
+        self._refresh_timer.start()
+
+    def _progress(self, n, total, text):
+        self.prog_bar.setVisible(n < total)
+        self.prog_bar.setRange(0, total); self.prog_bar.setValue(n); self.prog_bar.setFormat(f"{text} %v/%m")
+        self.prog_bar.move(self.width() - 340, self.height() - 40)
+
+    def toast(self, level, text):
+        col = {"ok": self.theme.ok, "warn": self.theme.warn, "error": self.theme.danger}.get(level, self.theme.accent)
+        self.toast_lbl.setText(text)
+        self.toast_lbl.setStyleSheet(f"background:{self.theme.panel2}; border:1px solid {col}; border-left:4px solid {col};"
+                                     f"border-radius:8px; padding:10px 16px; color:{self.theme.text};")
+        self.toast_lbl.adjustSize()
+        self.toast_lbl.move((self.width() - self.toast_lbl.width()) // 2, self.height() - self.toast_lbl.height() - 24)
+        self.toast_lbl.show(); self.toast_lbl.raise_()
+        self.toast_timer.start()
+
+    def _store_dialog(self):
+        slot = self.slot if self.slot else 1
+        items = [f"{slot_name(s)}  {self.names[s] if s < len(self.names) else ''}" for s in range(1, 31)]
+        it, ok = QInputDialog.getItem(self, "Enregistrer dans le DSP", "Emplacement :", items, slot - 1, False)
+        if not ok:
+            return
+        s = items.index(it) + 1
+        name, ok = QInputDialog.getText(self, "Enregistrer dans le DSP", "Nom (14 caractères) :", text=self.ctl.prog.name[:14])
+        if ok and name.strip():
+            self.ctl.store(s, name.strip()[:14])
+            self._slot(s)
+
+    # ------------------------------------------------------------- thème
+    def set_theme(self, name):
+        self.theme = THEMES[name]
+        Themed.theme = self.theme
+        self.settings.setValue("theme", name)
+        QApplication.instance().setStyleSheet(qss(self.theme))
+        self.setWindowIcon(app_icon(self.theme.accent))
+        self.logo.setPixmap(app_icon(self.theme.accent).pixmap(26, 26))
+        self.update()
+        for w in self.findChildren(QWidget):
+            w.update()
+        self.refresh_all()
+
+    # ------------------------------------------------------- intégrations
+    def set_knob(self, on):
+        self.settings.setValue("knob/enabled", on)
+        self.knob.start() if on else self.knob.stop()
+
+    def _mqtt_cmd(self, kind, value):
+        try:
+            if kind == "volume":
+                self.master.set_db(float(value))
+            elif kind == "mute":
+                self.master.set_mute(value.upper() in ("ON", "1", "TRUE"))
+            elif kind == "preset":
+                s = 0 if value == "F00" else int(value.lstrip("U"))
+                self.ctl.recall(s)
+        except ValueError:
+            pass
+        self._publish_state()
+
+    def _publish_state(self):
+        self.mqtt.publish_state(self.master.db, self.master.muted, self.slot)
+
+    def closeEvent(self, e):
+        self.settings.setValue("geometry", self.saveGeometry())
+        self.knob.stop(); self.mqtt.stop()
+        m = self.pages["measure"]
+        if m.an:
+            m.an.stop()
+        self.ctl.shutdown()
+        super().closeEvent(e)

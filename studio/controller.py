@@ -1,0 +1,264 @@
+"""Liaison asynchrone avec le DSP : thread USB, file d'écritures fusionnées, vumètres, annuler/refaire, A/B."""
+from __future__ import annotations
+
+import copy
+import queue
+import threading
+import time
+from collections import OrderedDict
+from typing import Any, Callable
+
+from PySide6.QtCore import QObject, QTimer, Signal
+
+from dsp4x4 import DSP4x4, DeviceError, Program
+from dsp4x4 import protocol as P
+
+
+def program_ops(old: Program | None, new: Program) -> list[tuple[tuple, str, tuple]]:
+    """Liste minimale d'appels DSP pour passer de `old` à `new` (tout si old est None)."""
+    ops = []
+
+    def add(key, method, args, a, b):
+        if old is None or a != b:
+            ops.append((key, method, args))
+
+    for i, c in enumerate(new.inputs):
+        o = old.inputs[i] if old else None
+        add(("gate", i), "set_gate", (i, copy.copy(c.gate)), o and o.gate, c.gate)
+        add(("gain", i), "set_gain", (i, c.gain), o and o.gain, c.gain)
+        add(("mute", i), "set_mute", (i, c.mute), o and o.mute, c.mute)
+        add(("phase", i), "set_phase", (i, c.phase), o and o.phase, c.phase)
+    for k, c in enumerate(new.outputs):
+        o = old.outputs[k] if old else None
+        ch = 4 + k
+        add(("matrix", k), "set_matrix", (k, c.matrix), o and o.matrix, c.matrix)
+        add(("hpf", k), "set_hpf", (k, c.hpf_freq, c.hpf_type), o and (o.hpf_freq, o.hpf_type), (c.hpf_freq, c.hpf_type))
+        add(("lpf", k), "set_lpf", (k, c.lpf_freq, c.lpf_type), o and (o.lpf_freq, o.lpf_type), (c.lpf_freq, c.lpf_type))
+        for b, band in enumerate(c.peq):
+            add(("peq", k, b), "set_peq", (k, b, copy.copy(band)), o and o.peq[b], band)
+        add(("eqbyp", k), "set_eq_bypass", (k, c.eq_bypass), o and o.eq_bypass, c.eq_bypass)
+        add(("comp", k), "set_comp", (k, copy.copy(c.comp)), o and o.comp, c.comp)
+        add(("gain", ch), "set_gain", (ch, c.gain), o and o.gain, c.gain)
+        add(("mute", ch), "set_mute", (ch, c.mute), o and o.mute, c.mute)
+        add(("phase", ch), "set_phase", (ch, c.phase), o and o.phase, c.phase)
+        add(("delay", ch), "set_delay", (ch, c.delay), o and o.delay, c.delay)
+    return ops
+
+
+class Controller(QObject):
+    connectionChanged = Signal(bool, str)      # connecté, identifiant/message
+    programChanged = Signal(object)             # Program (remplacement complet)
+    paramChanged = Signal(str)                  # une modification locale (pour rafraîchir les vues)
+    meters = Signal(list)
+    presetNames = Signal(list)                  # 31 entrées : F00 + U01..U30
+    currentSlot = Signal(int)
+    message = Signal(str, str)                  # niveau, texte
+    progress = Signal(int, int, str)
+    jobDone = Signal(object, object)            # callback, résultat
+    undoState = Signal(bool, bool)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.dev = DSP4x4()
+        self.prog = Program()
+        self.connected = False
+        self.metering = True
+        self.solo: int | None = None
+        self._solo_saved: list[bool] | None = None
+        self._writes: "OrderedDict[tuple, tuple[str, tuple]]" = OrderedDict()
+        self._wlock = threading.Lock()
+        self._jobs: "queue.Queue[tuple[Callable, Callable | None]]" = queue.Queue()
+        self._stop = threading.Event()
+        self._undo: list[Program] = []
+        self._redo: list[Program] = []
+        self._snap: Program | None = None
+        self._ab: dict[str, Program | None] = {"A": None, "B": None}
+        self.ab_slot = "A"
+        self._snap_timer = QTimer(self, singleShot=True, interval=600, timeout=self._commit_snapshot)
+        self.jobDone.connect(lambda cb, res: cb(res) if cb else None)
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    # ---------------------------------------------------------------- thread
+    def _run(self) -> None:
+        last_try = last_meter = 0.0
+        while not self._stop.is_set():
+            if not self.dev.connected:
+                if self.connected:
+                    self.connected = False
+                    self.connectionChanged.emit(False, "Déconnecté")
+                if time.monotonic() - last_try > 2:
+                    last_try = time.monotonic()
+                    self._try_connect()
+                time.sleep(0.1)
+                continue
+            did = False
+            try:
+                job = self._jobs.get_nowait()
+            except queue.Empty:
+                job = None
+            if job:
+                fn, cb = job
+                try:
+                    res = fn(self.dev)
+                except Exception as e:      # noqa: BLE001
+                    res = e
+                    self.message.emit("error", str(e))
+                self.jobDone.emit(cb, res)
+                did = True
+            else:
+                with self._wlock:
+                    item = self._writes.popitem(last=False) if self._writes else None
+                if item:
+                    _, (method, args) = item
+                    try:
+                        getattr(self.dev, method)(*args)
+                    except DeviceError as e:
+                        self.message.emit("error", f"Écriture refusée : {e}")
+                    did = True
+            if not did:
+                if self.metering and time.monotonic() - last_meter > 0.06:
+                    last_meter = time.monotonic()
+                    try:
+                        self.meters.emit(self.dev.meters())
+                    except DeviceError:
+                        pass
+                else:
+                    time.sleep(0.01)
+
+    def _try_connect(self) -> None:
+        if not DSP4x4.present():
+            return
+        try:
+            ident = self.dev.open()
+            prog = self.dev.read_program()
+            names = self._read_names()
+            slot = self.dev.current_preset()
+        except DeviceError as e:
+            self.dev.close()
+            self.message.emit("warn", str(e))
+            return
+        with self._wlock:
+            self._writes.clear()       # rien d'ancien ne doit écraser l'état réel du DSP
+        self.connected = True
+        self.jobDone.emit(lambda _: self._loaded(prog, push=False), None)
+        self.presetNames.emit(names)
+        self.currentSlot.emit(slot)
+        self.connectionChanged.emit(True, ident)
+
+    def _read_names(self) -> list[str]:
+        raw = self.dev.preset_names()          # index k -> U(k+1)
+        return [""] + raw
+
+    def shutdown(self) -> None:
+        self._stop.set()
+        self._thread.join(1.5)
+        self.dev.close()
+
+    # ------------------------------------------------------------- éditions
+    def write(self, key: tuple, method: str, *args: Any) -> None:
+        """Écriture fusionnée : seule la dernière valeur d'une même clé part vers le DSP."""
+        with self._wlock:
+            self._writes.pop(key, None)
+            self._writes[key] = (method, args)
+
+    def edited(self, what: str = "") -> None:
+        """À appeler après chaque modification de self.prog par l'interface."""
+        if self._snap is None:
+            self._snap = self._last_committed
+        self._snap_timer.start()
+        self.paramChanged.emit(what)
+
+    @property
+    def _last_committed(self) -> Program:
+        return self._committed if hasattr(self, "_committed") else self.prog.clone()
+
+    def _commit_snapshot(self) -> None:
+        if self._snap is not None:
+            self._undo.append(self._snap)
+            self._undo = self._undo[-200:]
+            self._redo.clear()
+            self._snap = None
+        self._committed = self.prog.clone()
+        self.undoState.emit(bool(self._undo), bool(self._redo))
+
+    def apply_program(self, new: Program, record: bool = True) -> None:
+        """Remplace toute la configuration (preset PC, A/B, annuler…) en n'envoyant que les différences."""
+        old = self.prog
+        if record:
+            self._undo.append(old.clone()); self._redo.clear()
+        for key, method, args in program_ops(old, new):
+            self.write(key, method, *args)
+        new.raw = new.raw or old.raw
+        self.prog = new
+        self._committed = new.clone()
+        self.programChanged.emit(new)
+        self.undoState.emit(bool(self._undo), bool(self._redo))
+
+    def undo(self) -> None:
+        self._snap_timer.stop(); self._commit_snapshot()
+        if self._undo:
+            prev = self._undo.pop()
+            self._redo.append(self.prog.clone())
+            self.apply_program(prev, record=False)
+
+    def redo(self) -> None:
+        if self._redo:
+            nxt = self._redo.pop()
+            self._undo.append(self.prog.clone())
+            self.apply_program(nxt, record=False)
+
+    def ab_switch(self, slot: str) -> None:
+        if slot == self.ab_slot:
+            return
+        self._ab[self.ab_slot] = self.prog.clone()
+        target = self._ab.get(slot)
+        self.ab_slot = slot
+        if target is not None:
+            self.apply_program(target.clone())
+        self.message.emit("info", f"Comparaison : réglage {slot}" + ("" if target else " (copie de l'autre)"))
+
+    def _loaded(self, prog: Program, push: bool) -> None:
+        self.prog = prog
+        self._committed = prog.clone()
+        self.programChanged.emit(prog)
+
+    # --------------------------------------------------------------- tâches
+    def job(self, fn: Callable[[DSP4x4], Any], cb: Callable[[Any], None] | None = None) -> None:
+        self._jobs.put((fn, cb))
+
+    def reload(self) -> None:
+        self.job(lambda d: d.read_program(), lambda p: isinstance(p, Program) and self._loaded(p, False))
+
+    def refresh_names(self) -> None:
+        self.job(lambda d: (self._read_names(), d.current_preset()),
+                 lambda r: isinstance(r, tuple) and (self.presetNames.emit(r[0]), self.currentSlot.emit(r[1])))
+
+    def store(self, slot: int, name: str) -> None:
+        self.prog.name = name
+        self.job(lambda d: d.store(slot, name), lambda _: (self.refresh_names(), self.message.emit("ok", f"Preset U{slot:02d} « {name} » enregistré dans le DSP")))
+
+    def recall(self, slot: int) -> None:
+        def done(p):
+            if isinstance(p, Program):
+                self._undo.append(self.prog.clone())
+                self._loaded(p, False)
+                self.currentSlot.emit(slot)
+                self.message.emit("ok", f"Preset {'F00' if slot == 0 else f'U{slot:02d}'} rappelé")
+        self.job(lambda d: d.recall(slot), done)
+
+    # ------------------------------------------------------------------ solo
+    def set_solo(self, out: int | None) -> None:
+        """Solo logiciel : coupe les autres sorties, restaure à la sortie du solo."""
+        if self._solo_saved is None and out is not None:
+            self._solo_saved = [o.mute for o in self.prog.outputs]
+        for k, o in enumerate(self.prog.outputs):
+            if out is None:
+                o.mute = self._solo_saved[k] if self._solo_saved else o.mute
+            else:
+                o.mute = k != out
+            self.write(("mute", 4 + k), "set_mute", 4 + k, o.mute)
+        if out is None:
+            self._solo_saved = None
+        self.solo = out
+        self.paramChanged.emit("mute")
