@@ -43,6 +43,10 @@ def program_ops(old: Program | None, new: Program) -> list[tuple[tuple, str, tup
         add(("mute", ch), "set_mute", (ch, c.mute), o and o.mute, c.mute)
         add(("phase", ch), "set_phase", (ch, c.phase), o and o.phase, c.phase)
         add(("delay", ch), "set_delay", (ch, c.delay), o and o.delay, c.delay)
+    for ch, c in enumerate(new.inputs + new.outputs):
+        oc = (old.inputs + old.outputs)[ch] if old else None
+        add(("name", ch), "set_channel_name", (ch, c.name), oc and oc.name, c.name)
+    add(("dunit",), "set_delay_unit", (new.delay_unit,), old and old.delay_unit, new.delay_unit)
     return ops
 
 

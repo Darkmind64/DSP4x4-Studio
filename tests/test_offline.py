@@ -160,5 +160,32 @@ assert align.plan_delays({0: 0.004, 1: 0.0075}, {0: 0, 1: 0}) == {0: 168, 1: 0};
 noise = np.random.default_rng(0).normal(0, 1, 96000); y = noise.copy(); y[144:] -= 0.8 * noise[:-144]
 lag, val = align.autocorr_peak(y); assert abs(lag - 3.0) < 0.05 and val < 0; ok += 1
 
+# 12. vumètres : niveau 24 bits (octet fort), 0 dB = écrêtage, limiteurs, saturation entrée
+fr = P.parse_meters(bytes([0x40]) + bytes([0x21, 0x01, 0x4a]) + bytes([0x02, 0x00, 0x8f]) + b"\xff\xff\xff" * 6
+                    + bytes([0x05, 0x01, 0x01]))
+assert fr.raw[0] == 0x01214a == 74058 and abs(fr[0]) < 0.01 and fr.raw[1] == 0x028f and fr[2] == -120.0
+assert fr.limit == 5 and fr.flag26 == 1 and fr.in_clip; ok += 1
+from studio.integrations import ClipWatch
+cw = ClipWatch(-1.0); got = []; lim = []
+cw.alert.connect(lambda ch, lv: got.append(ch)); cw.limitChanged.connect(lim.append)
+cw.feed(fr); assert got == [0] and lim == [5]; ok += 1
+
+from studio.integrations import SignalWatch
+sw = SignalWatch(off_delay=0.0); sig = []; sw.changed.connect(sig.append)
+sw.feed(fr); fr.flag26 = 0; sw.feed(fr)
+assert sig == [True, False]; ok += 1
+
+# 13. noms de voies gardés dans le DSP, unité du délai
+from studio.edit import dsp_name
+assert dsp_name("Satellite gauche") == "Satellit" and dsp_name("Écho") == "Echo"; ok += 1
+fake.calls.clear(); ed.rename(5, "Sat Droit"); pump(200)
+assert ("set_channel_name", (5, "Sat Droi")) in fake.calls and ctl.prog.outputs[1].name == "Sat Droi"; ok += 1
+ed.delay_unit(1); pump(200)
+assert ("set_delay_unit", (1,)) in fake.calls and Program.from_dump(ctl.prog.to_dump()).delay_unit == 1; ok += 1
+q2 = ctl.prog.clone(); q2.inputs[2].name = "Micro"; q2.delay_unit = 2
+ops = C.program_ops(ctl.prog, q2)
+assert ("name", 2) in [o[0] for o in ops] and ("dunit",) in [o[0] for o in ops]; ok += 1
+assert Program.from_json(q2.to_json()).delay_unit == 2; ok += 1
+
 ctl.shutdown()
 print(f"{ok} tests OK")

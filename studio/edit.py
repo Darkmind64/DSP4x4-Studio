@@ -11,6 +11,13 @@ PAIRS = {0: 1, 1: 0, 2: 3, 3: 2, 4: 5, 5: 4, 6: 7, 7: 6}
 PAIR_NAMES = ["InA + InB", "InC + InD", "Out1 + Out2", "Out3 + Out4"]
 
 
+def dsp_name(name: str) -> str:
+    """Nom compatible DSP : ASCII sans accents, 8 caractères."""
+    import unicodedata
+    a = unicodedata.normalize("NFKD", name.strip()).encode("ascii", "ignore").decode()
+    return a[:8]
+
+
 class Editor:
     """Point d'entrée unique des modifications faites par l'interface."""
 
@@ -121,8 +128,18 @@ class Editor:
         self.ctl.edited("matrix")
 
     def rename(self, ch: int, name: str) -> None:
-        self._strip(ch).name = name[:10 if ch < 4 else 8]
+        """Nom gardé dans le DSP : 8 caractères ASCII (accents retirés)."""
+        n = dsp_name(name)
+        if self._strip(ch).name == n:
+            return
+        self._strip(ch).name = n
+        self.ctl.write(("name", ch), "set_channel_name", ch, n)
         self.ctl.edited("name")
+
+    def delay_unit(self, unit: int) -> None:
+        self.prog.delay_unit = unit
+        self.ctl.write(("dunit",), "set_delay_unit", unit)
+        self.ctl.edited("delay_unit")
 
     # ------------------------------------------------------------- copie
     def copy_channel(self, src: int, dst: int, keep_routing: bool = True) -> None:

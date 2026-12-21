@@ -24,9 +24,9 @@ Logiciel moderne de pilotage du **the t.racks DSP 4x4 Mini** (USB), qui remplace
 - Annuler / rétablir (Ctrl+Z / Ctrl+Y), comparaison A/B.
 - **Styles** : Moderne (5 couleurs : Nocturne, Braise, Aurore, Forêt, Studio clair), Grande console (VU à aiguille,
   boutons à capuchon, faders longue course), Verre dépoli, Tactile (grandes commandes, grand volume), Hi-fi rétro (afficheur VFD).
-- **Alerte saturation** (notification Windows + Home Assistant).
+- **Alerte saturation** (notification Windows + Home Assistant), voyants **LIMIT / CLIP** sur les tranches.
 - **Volume général** (décale les 4 sorties ensemble) pilotable au **bouton USB** (encodeur + clic = mute).
-- **Home Assistant** via MQTT (découverte automatique) : Volume, Mute, Preset, Saturation.
+- **Home Assistant** via MQTT (découverte automatique) : Volume, Mute, Preset, Saturation, Limiteur actif, Signal présent.
 - **Historique** daté de chaque enregistrement dans le DSP, **mesure avant / après** l'auto-EQ (reprise dans la fiche PDF).
 - **Mise à jour automatique** depuis les releases GitHub, **rapports de plantage** (dossier des journaux dans Réglages).
 

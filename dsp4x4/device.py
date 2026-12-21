@@ -106,15 +106,15 @@ class DSP4x4:
         return Program.from_dump(self.read_dump())
 
     def read_stored(self, slot: int) -> Program:
-        """Lit un preset stocké. ATTENTION : le DSP le charge aussi comme programme actif
-        (comme un rappel). Utiliser full_backup(), qui remet la configuration courante ensuite."""
+        """Lit un preset stocké sans le rappeler (0x24 sélectionne, 0x28 lit les 9 pages).
+        Vérifié le 21/12/2026 : le programme actif et le numéro de preset restent identiques."""
         with self._lock:
-            self.request([P.SELECT_STORED, slot], P.ACK, timeout=2.0)   # le DSP charge le preset (~250 ms)
+            self.request([P.SELECT_STORED, slot], P.ACK, timeout=2.0)
             data = b"".join(self.request([P.READ_STORED_BLOCK, i], P.READ_STORED_BLOCK)[2:]
                             for i in range(P.DUMP_BLOCKS))
             return Program.from_dump(data)
 
-    def meters(self) -> list[float]:
+    def meters(self) -> "P.MeterFrame":
         msg = self.request([P.METER], P.METER, timeout=0.5)
         if len(msg) < 25:
             raise DeviceError("trame vumètres incomplète")
@@ -126,6 +126,14 @@ class DSP4x4:
     # ------------------------------------------------------------- écriture
     def set_gain(self, ch: int, raw: int) -> None:
         self.send([P.SET_GAIN, ch, *P.u16(P.clamp(raw, 0, P.GAIN_MAX))])
+
+    def set_channel_name(self, ch: int, name: str) -> None:
+        """Nom de voie gardé dans le DSP (8 caractères ASCII, voies 0-3 entrées, 4-7 sorties)."""
+        raw = name.encode("ascii", "replace")[:8].ljust(8, b"\0")
+        self.send([P.SET_CH_NAME, ch, *raw])
+
+    def set_delay_unit(self, unit: int) -> None:
+        self.send([P.SET_DELAY_UNIT, P.clamp(unit, 0, 2)])
 
     def set_mute(self, ch: int, on: bool) -> None:
         self.send([P.SET_MUTE, ch, int(on)])
@@ -196,29 +204,40 @@ class DSP4x4:
             steps += [lambda o=o, c=c: self.set_eq_bypass(o, c.eq_bypass), lambda o=o, c=c: self.set_comp(o, c.comp),
                       lambda ch=ch, c=c: self.set_gain(ch, c.gain), lambda ch=ch, c=c: self.set_mute(ch, c.mute),
                       lambda ch=ch, c=c: self.set_phase(ch, c.phase), lambda ch=ch, c=c: self.set_delay(ch, c.delay)]
+        for ch, c in enumerate(prog.inputs + prog.outputs):
+            steps.append(lambda ch=ch, c=c: self.set_channel_name(ch, c.name))
+        steps.append(lambda: self.set_delay_unit(prog.delay_unit))
         for n, step in enumerate(steps, 1):
             step()
             if progress:
                 progress(n, len(steps))
 
     def peek_stored(self, slots: list[int]) -> dict[int, Program]:
-        """Lit des presets stockés sans changer le réglage en cours (remis en place après la lecture)."""
+        """Lit des presets stockés sans changer le réglage en cours (vérifié et remis en place si besoin)."""
         with self._lock:
-            current = self.read_program()
+            before = self.read_dump()
             out = {}
             try:
                 for s in slots:
                     out[s] = self.read_stored(s)
             finally:
-                self.write_program(current)
+                self._restore_if_changed(before)
             return out
+
+    def _restore_if_changed(self, before: bytes) -> bool:
+        """Sécurité : si le programme actif a changé pendant une lecture, on le remet (renvoie True)."""
+        if self.read_dump()[2:] != before[2:]:
+            self.write_program(Program.from_dump(before))
+            return True
+        return False
 
     def full_backup(self, progress: Callable[[int, int], None] | None = None) -> dict:
         """Sauvegarde complète : bloc système, programme courant et les 30 presets stockés.
         La lecture d'un preset le rend actif : le programme courant est donc remis en place à la fin."""
         with self._lock:
             names = self.preset_names()
-            current = self.read_program()
+            before = self.read_dump()
+            current = Program.from_dump(before)
             slot = self.current_preset()
             data = {
                 "format": "dsp4x4studio-backup/1",
@@ -236,7 +255,7 @@ class DSP4x4:
                         progress(s, P.PRESET_SLOTS + 1)
                     data["stored"].append({"slot": s, "name": names[s - 1], "dump": self.read_stored(s).raw.hex()})
             finally:
-                self.write_program(current)          # configuration d'avant la sauvegarde
+                self._restore_if_changed(before)     # sécurité : rien ne doit changer
                 if progress:
                     progress(P.PRESET_SLOTS + 1, P.PRESET_SLOTS + 1)
             return data

@@ -1,6 +1,6 @@
 ; Installeur DSP4x4 Studio (Inno Setup 6)
 #define AppName "DSP4x4 Studio"
-#define AppVersion "1.2.0"
+#define AppVersion "1.3.0"
 [Setup]
 AppId={{6F1C7E2A-4D3B-4B8E-9A21-D5F44A0C4C44}
 AppName={#AppName}

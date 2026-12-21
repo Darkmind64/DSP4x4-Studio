@@ -77,6 +77,7 @@ class Output:
 IN_BASE, IN_SIZE = 16, 24
 OUT_BASE, OUT_SIZE = 112, 74
 MUTE_IN, MUTE_OUT, PEQ_BYP, EQ_BYP = 408, 410, 412, 428
+DELAY_UNIT = 424
 
 
 @dataclass
@@ -85,13 +86,15 @@ class Program:
     inputs: list[Input] = field(default_factory=lambda: [Input(n) for n in P.IN_NAMES])
     outputs: list[Output] = field(default_factory=lambda: [Output(n, matrix=1 << i) for i, n in enumerate(P.OUT_NAMES)])
     raw: bytes = b""      # dump d'origine (octets non interprétés conservés)
+    delay_unit: int = 0   # affichage du délai dans le DSP : 0 ms, 1 m, 2 ft (octet 424)
 
     # ------------------------------------------------------------------ dump
     @classmethod
     def from_dump(cls, d: bytes) -> "Program":
         if len(d) < P.DUMP_SIZE:
             raise ValueError(f"dump trop court ({len(d)} octets)")
-        p = cls(name=_name(d, 2, P.NAME_LEN), inputs=[], outputs=[], raw=bytes(d[:P.DUMP_SIZE]))
+        p = cls(name=_name(d, 2, P.NAME_LEN), inputs=[], outputs=[], raw=bytes(d[:P.DUMP_SIZE]),
+                delay_unit=d[DELAY_UNIT] if d[DELAY_UNIT] <= 2 else 0)
         mi, mo = _u16(d, MUTE_IN), _u16(d, MUTE_OUT)
         for i in range(4):
             b = IN_BASE + IN_SIZE * i
@@ -146,6 +149,7 @@ class Program:
             mo |= int(c.mute) << o
             eqb |= int(c.eq_bypass) << o
         _w16(d, MUTE_IN, mi); _w16(d, MUTE_OUT, mo); _w16(d, EQ_BYP, eqb)
+        d[DELAY_UNIT] = self.delay_unit
         return bytes(d)
 
     # ------------------------------------------------------------- fichiers
@@ -158,7 +162,8 @@ class Program:
     @classmethod
     def from_json(cls, s: str) -> "Program":
         data = json.loads(s)
-        p = cls(name=data["name"], inputs=[], outputs=[], raw=bytes.fromhex(data.get("raw", "")))
+        p = cls(name=data["name"], inputs=[], outputs=[], raw=bytes.fromhex(data.get("raw", "")),
+                delay_unit=int(data.get("delay_unit", 0)))
         for c in data["inputs"]:
             c["gate"] = Gate(**c["gate"]); p.inputs.append(Input(**c))
         for c in data["outputs"]:

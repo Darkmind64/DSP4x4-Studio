@@ -95,8 +95,7 @@ class DiffDialog(QDialog):
         g.addWidget(QLabel("Réglage B"), 1, 0); g.addWidget(self.b, 1, 1)
         b_go = QPushButton("Comparer"); b_go.setObjectName("primary"); g.addWidget(b_go, 0, 2, 2, 1)
         g.setColumnStretch(1, 1)
-        self.note = QLabel("Lire un preset du DSP le charge un instant : le son change pendant ~1 s, puis le réglage "
-                           "actuel est remis en place.")
+        self.note = QLabel("Les presets du DSP sont lus sans être rappelés : le son ne change pas.")
         self.note.setObjectName("muted"); self.note.setWordWrap(True); v.addWidget(self.note)
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["Voie", "Paramètre", "A", "B"])
@@ -161,9 +160,6 @@ class DiffDialog(QDialog):
         srcs = [self.a.currentData(), self.b.currentData()]
         need = [s[1] for s in srcs if s[0] == "dsp" and repr(s) not in self.cache]
         if need:
-            if QMessageBox.question(self, "Lecture du DSP", "Le DSP va charger brièvement le(s) preset(s) à lire, "
-                                    "puis le réglage actuel sera remis en place. Continuer ?") != QMessageBox.Yes:
-                return
             self.setEnabled(False)
             self.ctl.job(lambda d: d.peek_stored(need), self._got)
             return

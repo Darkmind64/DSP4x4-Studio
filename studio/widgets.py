@@ -224,7 +224,12 @@ class ChannelStrip(QFrame):
         self.badges = label("", "muted")
         self.badges.setAlignment(Qt.AlignCenter)
         lay.addWidget(self.name)
-        lay.addWidget(self.badges)
+        brow = QHBoxLayout(); brow.setSpacing(4); brow.addStretch(); brow.addWidget(self.badges)
+        self.led_limit = self._led("LIMIT", "warn", "Limiteur en action")
+        self.led_clip = self._led("CLIP", "danger", "Saturation (niveau à l'écrêtage)")
+        brow.addWidget(self.led_limit); brow.addWidget(self.led_clip); brow.addStretch()
+        lay.addLayout(brow)
+        self._clip_until = 0.0
         mid = QHBoxLayout()
         mid.setSpacing(6)
         self.meter = Meter(12 if Themed.theme and Themed.theme.meter in ("led", "vfd") else 8)
@@ -246,6 +251,25 @@ class ChannelStrip(QFrame):
         self.gain_fmt = gain_fmt
         self.fader.valueChanged.connect(lambda v: self.gain.setText(gain_fmt(v)))
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def _led(self, text, color, tip):
+        l = QLabel(text); l.setToolTip(tip); l.setVisible(False); l.setAlignment(Qt.AlignCenter)
+        t = Themed.theme
+        col = getattr(t, color) if t else "#f00"
+        l.setStyleSheet(f"background:{col}; color:#111; border-radius:3px; padding:0 4px; font-size:9px; font-weight:800;")
+        return l
+
+    def set_flags(self, limit: bool, clip: bool):
+        """Voyants LIMIT (tant que le limiteur agit) et CLIP (maintenu 2 s)."""
+        import time
+        now = time.monotonic()
+        if clip:
+            self._clip_until = now + 2.0
+        if self.led_limit.isVisible() != limit:
+            self.led_limit.setVisible(limit)
+        on = now < self._clip_until
+        if self.led_clip.isVisible() != on:
+            self.led_clip.setVisible(on)
 
     def _btn(self, text, name, tip):
         b = QPushButton(text)

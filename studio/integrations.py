@@ -205,6 +205,11 @@ class MqttBridge(QObject):
             "binary_sensor/dsp4x4/clip": dict(name="Saturation", unique_id="dsp4x4_clip", state_topic=f"{b}/clip",
                                               value_template="{{ value_json.state }}", json_attributes_topic=f"{b}/clip",
                                               device_class="problem", icon="mdi:alert-octagon"),
+            "binary_sensor/dsp4x4/limit": dict(name="Limiteur actif", unique_id="dsp4x4_limit", state_topic=f"{b}/limit",
+                                               value_template="{{ value_json.state }}", json_attributes_topic=f"{b}/limit",
+                                               icon="mdi:arrow-collapse-vertical"),
+            "binary_sensor/dsp4x4/signal": dict(name="Signal présent", unique_id="dsp4x4_signal", state_topic=f"{b}/signal",
+                                                device_class="sound", icon="mdi:music-note"),
             "event/dsp4x4/clip_event": dict(name="Alerte saturation", unique_id="dsp4x4_clip_event", state_topic=f"{b}/clip_event",
                                             event_types=["clip"], icon="mdi:waveform"),
         }
@@ -226,6 +231,14 @@ class MqttBridge(QObject):
             self.client.publish(f"{self.BASE}/state", json.dumps(
                 {"volume": round(volume, 1), "mute": mute, "preset": "F00" if slot == 0 else f"U{slot:02d}"}), retain=True)
 
+    def publish_signal(self, on: bool):
+        if self.client and self.connected:
+            self.client.publish(f"{self.BASE}/signal", "ON" if on else "OFF", retain=True)
+
+    def publish_limit(self, mask: int, names: list[str]):
+        if self.client and self.connected:
+            self.client.publish(f"{self.BASE}/limit", _limit_payload(mask, names), retain=True)
+
     def publish_clip(self, on: bool, channel: str = "", level: float = 0.0):
         """Alerte saturation : capteur binaire (ON/OFF) + évènement à chaque nouvelle alerte."""
         if not (self.client and self.connected):
@@ -237,21 +250,38 @@ class MqttBridge(QObject):
                                                                       "level_dbfs": round(level, 1)}))
 
 
+def _limit_payload(mask, names):
+    outs = [names[k] for k in range(4) if mask >> k & 1]
+    return json.dumps({"state": "ON" if mask else "OFF", "outputs": outs})
+
+
 class ClipWatch(QObject):
-    """Surveille les vumètres : au-delà du seuil, alerte (une fois par voie toutes les `hold` secondes)."""
-    alert = Signal(int, float)       # voie (0..7), niveau dBFS
+    """Surveille les vumètres : au-delà du seuil (0 dB = écrêtage réel), alerte une fois par voie toutes les
+    `hold` secondes. Suit aussi l'indicateur de saturation des entrées et les limiteurs en action."""
+    alert = Signal(int, float)       # voie (0..7, -1 = « une entrée » d'après l'indicateur du DSP), niveau dB
     cleared = Signal()
+    limitChanged = Signal(int)       # masque des sorties dont le limiteur agit
 
     def __init__(self, threshold=-1.0, hold=10.0):
         super().__init__()
         self.threshold, self.hold, self.enabled = threshold, hold, True
-        self._last = [-1e9] * 8
+        self._last = [-1e9] * 9
         self._active_until = 0.0
+        self.limit = 0
 
     def feed(self, levels):
+        lim = getattr(levels, "limit", 0)
+        if lim != self.limit:
+            self.limit = lim
+            self.limitChanged.emit(lim)
         if not self.enabled:
             return
         now = time.monotonic()
+        if getattr(levels, "in_clip", False) and not any(lv >= self.threshold for lv in levels[:4]):
+            self._active_until = now + self.hold
+            if now - self._last[8] >= self.hold:
+                self._last[8] = now
+                self.alert.emit(-1, max(levels[:4]))
         for ch, lv in enumerate(levels[:8]):
             if lv >= self.threshold:
                 self._active_until = now + self.hold
@@ -261,3 +291,24 @@ class ClipWatch(QObject):
         if self._active_until and now > self._active_until:
             self._active_until = 0.0
             self.cleared.emit()
+
+
+class SignalWatch(QObject):
+    """Présence de signal (octet 26 des vumètres) : passe à « oui » tout de suite, à « non » après `off_delay`
+    secondes de silence. Pratique pour allumer / éteindre un ampli via Home Assistant."""
+    changed = Signal(bool)
+
+    def __init__(self, off_delay=60.0):
+        super().__init__()
+        self.off_delay = off_delay
+        self.state = False
+        self._last_on = 0.0
+
+    def feed(self, levels):
+        now = time.monotonic()
+        if getattr(levels, "signal", False):
+            self._last_on = now
+            if not self.state:
+                self.state = True; self.changed.emit(True)
+        elif self.state and now - self._last_on >= self.off_delay:
+            self.state = False; self.changed.emit(False)

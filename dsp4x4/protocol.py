@@ -49,6 +49,9 @@ SET_DELAY = 0x38
 SET_MATRIX = 0x3A
 SET_EQ_BYPASS = 0x3C
 SET_GATE = 0x3E
+SET_CH_NAME = 0x3D        # nom de voie (8 caractères) gardé dans le DSP
+SET_DELAY_UNIT = 0x15     # unité d'affichage du délai : 0 ms, 1 m, 2 ft
+DELAY_UNITS = ["ms", "m", "ft"]
 
 DUMP_BLOCKS = 9
 BLOCK_SIZE = 50
@@ -175,12 +178,37 @@ def u16(v: int) -> list[int]:
     return [v & 0xFF, v >> 8]
 
 
-def parse_meters(payload: bytes) -> list[float]:
-    """Réponse 0x40 -> 8 niveaux en dBFS (InA..InD, Out1..Out4)."""
-    out = []
+class MeterFrame(list):
+    """8 niveaux en dB (InA..InD, Out1..Out4), 0 dB = seuil d'écrêtage, plus les indicateurs de la trame."""
+    limit = 0          # bit k = limiteur de la sortie k en action
+    in_clip = False    # une entrée sature (après le gain d'entrée)
+    flag26 = 0         # octet 26 : présence de signal (mesuré : 1 avec musique, 0 au silence)
+    raw: list = []     # niveaux bruts 24 bits
+
+    @property
+    def signal(self) -> bool:
+        return bool(self.flag26)
+
+
+CLIP_LEVEL24 = 74058   # niveau où l'éditeur d'origine allume le rouge (≈ écrêtage)
+
+
+def level24(t: bytes) -> int:
+    """Triplet [moyen][fort][faible] -> niveau 24 bits (ff ff ff = 0)."""
+    if t == b"\xff\xff\xff":
+        return 0
+    return t[2] | t[0] << 8 | t[1] << 16
+
+
+def parse_meters(payload: bytes) -> MeterFrame:
+    """Réponse 0x40 -> MeterFrame : niveaux en dB par rapport à l'écrêtage + limiteurs / saturation."""
     d = payload[1:]
+    out = MeterFrame()
+    out.raw = []
     for i in range(8):
-        hi, lo = d[3 * i], d[3 * i + 2]
-        lin = ((hi << 8) | lo) / 32768
-        out.append(20 * math.log10(lin) if lin > 0 else -120.0)
+        lv = level24(bytes(d[3 * i:3 * i + 3]))
+        out.raw.append(lv)
+        out.append(20 * math.log10(lv / CLIP_LEVEL24) if lv > 0 else -120.0)
+    if len(payload) >= 28:
+        out.limit, out.flag26, out.in_clip = payload[25] & 0x0F, payload[26], bool(payload[27])
     return out

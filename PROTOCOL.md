@@ -73,7 +73,7 @@ puis 4 structures Sortie (nom 8, matrice 2, mute/phase 2, LP freq 2 + type 2, HP
 - Delai : 0..32640 echantillons (0..680 ms @ 48 kHz).
 - Gate : seuil 0..180 (-90..0 dB), attack 0..998 (1..999 ms), hold 9..998 (10..999 ms), release 0..2999 (1..3000 ms).
 - Comp : seuil 0..220 (-90..+20 dB), ratio index 0..15 = 1.0,1.1,1.3,1.5,1.7,2,2.5,3,3.5,4,5,6,8,10,20,Limit ; knee 0..12 dB.
-- Vu-metres (0x40) : 9 triplets ; canal i : niveau lineaire 16 bits = (b0<<8)|b2 sur 32768 ; 9e triplet = etat.
+- Vu-metres (0x40) : voir la section « Complements 1.3.0 » (niveau sur 24 bits, l'ancienne lecture 16 bits etait fausse).
 
 ## Carte du dump (450 octets)
 - 0..1 entete, 2..15 nom du preset.
@@ -83,3 +83,40 @@ puis 4 structures Sortie (nom 8, matrice 2, mute/phase 2, LP freq 2 + type 2, HP
   gain (+66), phase (+68), delai u16 (+70), lien u16 (+72).
 - 408 : masque mute entrees ; 410 : masque mute sorties ; 412+2o : masque bypass des 7 bandes PEQ de la sortie o ; 428 : masque bypass EQ global des sorties.
 - Une commande 0x10 (hello) est necessaire a l'ouverture avant toute autre requete.
+
+
+## Complements 1.3.0 (verifies sur l'appareil le 2026-12-21 ; croises avec miniDSP-Linux, openDSP-4x4, DSP408 Console)
+
+### Vu-metres 0x40 (reponse 28 octets : 40 + 8 triplets + 3 octets d'etat)
+- Triplet = [moyen][fort][faible] : `niveau24 = faible | moyen<<8 | fort<<16` (ff ff ff = 0).
+- Ecretage (LED rouge de l'editeur) : niveau24 >= 74058. DSP4x4 Studio affiche 20*log10(niveau24 / 74058) (0 dB = ecretage).
+- Octet 25 : limiteurs en action, bit k = sortie k.
+- Octet 26 : presence de signal. Mesure : 1 dans 73 % des lectures avec musique (niveau moyen 2562),
+  0 au silence (moyen 163). Utilise comme capteur « Signal present ».
+- Octet 27 : saturation d'une entree apres son gain (seuil vers niveau 16 bits 256 = niveau24 65536).
+- Etalonnage dBu (miniDSP-Linux, au voltmetre) : 0 dBu ~ niveau24 80*256.
+
+### Lecture d'un preset stocke : 24 slot puis 28 page 0..8
+- Ne rappelle PAS le preset : programme actif (0x27) et preset courant (0x14) identiques avant/apres
+  (verifie sur U02 alors que U01 etait actif). DSP4x4 Studio verifie quand meme et remet en place si besoin.
+
+### Nouvelles commandes d'ecriture
+| CMD | Donnees | Notes |
+|---|---|---|
+| 3d | voie, 8 octets ASCII (bourrage 00) | nom de voie garde dans le DSP (0-3 entrees, 4-7 sorties) |
+| 15 | unite | affichage du delai : 0 = ms, 1 = m, 2 = ft (octet 424 du dump). Le delai reste en echantillons (0x38). |
+| 2f | 4 chiffres ASCII | fixe le code de verrouillage ET verrouille aussitot (non utilise : pas de procedure connue si code perdu) |
+| 2d | 00 + 4 chiffres | deverrouillage ; reponse 2d 00 01 = bon code, 2d 00 00 = faux |
+
+### Octet 0x10 dans les donnees
+- Pas d'echappement necessaire sur le Mini V010 : delai = 16 echantillons (10 00) envoye brut, relu 16.
+  (openDSP-4x4 decrit un doublement 10 10 sur le Mini Pro : a verifier si le Pro est pris en charge.)
+
+### Memoire systeme (19 adresse_faible adresse_forte longueur), lecture seule
+- 32 Ko (l'adresse 0x8000 revient a 0). Bloc 0x0000 : 01 1e "0000" 00 00 27 0f 00 00 "1234"(code) 00 0a 00 "4x4D Amplifier"(nom).
+- Pages non vides (x 256 octets) : 0, 1, 7, 16, 17, 30, 37, 44, 51, 53, 54, 61, 68, 71, 72 : presets stockes
+  (ex. 0x1000 : nom de preset puis entree « InA »...). Le reste vaut ff. 1a (ecriture) non explore volontairement.
+
+### 0x2c, 0x22
+- 2c : 00 27 0f 00 00 [verrou] 00 : 0x270f = 9999 (compteur, aussi dans l'en-tete .unt), octet 6 = verrouille.
+- 22 : ff 00 ... ff ... (table de 30 octets ; marqueur ff = debut de preset ; role exact inconnu).

@@ -111,6 +111,10 @@ mp = w.pages["measure"]; mp.results = measure.load_results(); mp.a_out.setCurren
 assert len(mp.graph.overlays) == 2 and "3 position" in mp.gt.text()
 pdf2 = PT.DOCS / "fiche2.pdf"; report.make_report(w, pdf2, dict(client="Mesure"))
 assert pdf2.stat().st_size > pdf.stat().st_size
+# --- voyants LIMIT / CLIP
+fr = P.parse_meters(bytes([0x40]) + bytes([0x21, 0x01, 0x4a]) + b"\x00\x00\x10" * 7 + bytes([0x02, 0x00, 0x00]))
+w.go("console"); T.pump(50); con._meters(fr)
+assert con.strips[0].led_clip.isVisible() and con.strips[5].led_limit.isVisible() and not con.strips[4].led_limit.isVisible()
 restarts = []
 w.restart = lambda: restarts.append(1)
 for name in list(__import__("studio.theme", fromlist=["THEMES"]).THEMES):

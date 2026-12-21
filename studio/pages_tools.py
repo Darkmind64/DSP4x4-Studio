@@ -210,11 +210,6 @@ class PresetsPage(Page):
 
     # ---------------------------------------------------------- sauvegardes
     def _backup(self):
-        if QMessageBox.question(self, "Sauvegarde complète",
-                                "Pour lire ses 30 presets, le DSP les charge un par un (quelques secondes) : le son change "
-                                "pendant la lecture.\nBaisse l'ampli. La configuration actuelle est remise en place à la fin.\n\n"
-                                "Continuer ?") != QMessageBox.Yes:
-            return
 
         def done(data):
             if isinstance(data, Exception):

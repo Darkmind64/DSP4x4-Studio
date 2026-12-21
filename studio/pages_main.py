@@ -332,8 +332,12 @@ class ConsolePage(Page):
         self.refresh()
 
     def _meters(self, levels):
+        lim = getattr(levels, "limit", 0)
+        in_clip = getattr(levels, "in_clip", False)
         for s, lv in zip(self.strips, levels):
             s.meter.set_level(lv)
+            clip = lv >= -0.1 or (s.ch < 4 and in_clip and lv > -3)
+            s.set_flags(s.ch >= 4 and bool(lim >> (s.ch - 4) & 1), clip)
         if self.banner:
             self.banner.set_levels(levels)
 
@@ -452,7 +456,7 @@ class OutputsPage(Page):
         de = card(); el = QVBoxLayout(de); el.setContentsMargins(16, 14, 16, 14)
         el.addWidget(label("Délai", "title"))
         er = QHBoxLayout()
-        self.k_delay = Knob("Délai", 0, P.DELAY_MAX, 0, lambda v: f"{P.samples_to_ms(v):.2f} ms", default=0,
+        self.k_delay = Knob("Délai", 0, P.DELAY_MAX, 0, self._fmt_delay, default=0,
                             parse=lambda s: P.ms_to_samples(float(s.lower().replace("ms", "").replace(",", "."))))
         er.addWidget(self.k_delay)
         form = QGridLayout()
@@ -460,7 +464,10 @@ class OutputsPage(Page):
         self.m = QDoubleSpinBox(); self.m.setRange(0, 233); self.m.setDecimals(3); self.m.setSuffix(" m")
         form.addWidget(label("Temps", "muted"), 0, 0); form.addWidget(self.ms, 0, 1)
         form.addWidget(label("Distance", "muted"), 1, 0); form.addWidget(self.m, 1, 1)
-        form.addWidget(label("1 échantillon = 20,8 µs ≈ 7 mm", "muted"), 2, 0, 1, 2)
+        self.unit = QComboBox(); self.unit.addItems(["ms", "mètres", "pieds"])
+        self.unit.setToolTip("Unité d'affichage du délai, aussi enregistrée dans le DSP")
+        form.addWidget(label("Unité", "muted"), 2, 0); form.addWidget(self.unit, 2, 1)
+        form.addWidget(label("1 échantillon = 20,8 µs ≈ 7 mm", "muted"), 3, 0, 1, 2)
         er.addLayout(form)
         el.addLayout(er)
         grid.addWidget(de, 1, 0)
@@ -498,7 +505,8 @@ class OutputsPage(Page):
             k.valueChanged.connect(lambda x, f=f: self._do(lambda: self.ed.comp(self.out, **{f: x})))
         self.k_delay.valueChanged.connect(lambda x: self._do(lambda: self.ed.delay(self.out, x)))
         self.ms.valueChanged.connect(lambda x: self._do(lambda: self.ed.delay(self.out, P.ms_to_samples(x))))
-        self.m.valueChanged.connect(lambda x: self._do(lambda: self.ed.delay(self.out, P.ms_to_samples(x / 343.42 * 1000))))
+        self.m.valueChanged.connect(lambda x: self._do(lambda: self.ed.delay(self.out, P.ms_to_samples(x / self._dfac() / 343.42 * 1000))))
+        self.unit.activated.connect(lambda i: (self.ed.delay_unit(i), self.refresh()))
         self.k_gain.valueChanged.connect(lambda x: self._do(lambda: self.ed.gain(4 + self.out, x)))
         self.ph.toggled.connect(lambda on: self._do(lambda: self.ed.phase(4 + self.out, on)))
         self.mu.toggled.connect(lambda on: self._do(lambda: self.ed.mute(4 + self.out, on)))
@@ -527,6 +535,18 @@ class OutputsPage(Page):
             self.ed.lpf(self.out, freq=o.lpf_freq)
         self.refresh()
 
+    def _dfac(self):
+        return 3.28084 if self.ctl.prog.delay_unit == 2 else 1.0
+
+    def _fmt_delay(self, v):
+        ms = P.samples_to_ms(v)
+        u = self.ctl.prog.delay_unit
+        if u == 1:
+            return f"{ms / 1000 * 343.42:.2f} m"
+        if u == 2:
+            return f"{ms / 1000 * 343.42 * 3.28084:.2f} ft"
+        return f"{ms:.2f} ms"
+
     def _rew(self):
         from .rew import RewDialog
         RewDialog(self.win, self.sel.checkedId()).exec()
@@ -554,7 +574,11 @@ class OutputsPage(Page):
         self.graph.out = o; self.graph.others = self.ctl.prog.outputs; self.graph.update()
         self.k_delay.setValue(o.delay)
         ms = P.samples_to_ms(o.delay)
-        self.ms.setValue(ms); self.m.setValue(ms / 1000 * 343.42)
+        u = self.ctl.prog.delay_unit
+        self.unit.setCurrentIndex(u)
+        self.m.setSuffix(" ft" if u == 2 else " m"); self.m.setRange(0, 233 * self._dfac())
+        self.ms.setValue(ms); self.m.setValue(ms / 1000 * 343.42 * self._dfac())
+        self.k_delay.update()
         for i, b in enumerate(self.src):
             b.setChecked(bool(o.matrix >> i & 1)); b.setText(self.win.display_name(i))
         self.k_gain.setValue(o.gain); self.ph.setChecked(o.phase); self.mu.setChecked(o.mute)

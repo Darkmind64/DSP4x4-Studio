@@ -15,7 +15,7 @@ from . import __version__
 from .controller import Controller
 from .edit import Editor
 from . import crash, history
-from .integrations import ClipWatch, KnobReader, Master, MqttBridge
+from .integrations import ClipWatch, KnobReader, Master, MqttBridge, SignalWatch
 from .updater import Updater, run_installer
 from .measure import MeasurePage
 from .pages_main import ConsolePage, InputsPage, OutputsPage, RoutingPage, Page
@@ -93,7 +93,7 @@ class SettingsPage(Page):
         ml.addWidget(self.m_on, 1, 0, 1, 2)
         b = QPushButton("Connecter"); b.setObjectName("primary"); ml.addWidget(b, 6, 0, 1, 2)
         self.m_status = label("", "muted"); ml.addWidget(self.m_status, 7, 0, 1, 2)
-        ml.addWidget(label("Entités créées : Volume (dB), Mute, Preset,\nSaturation (capteur + évènement).", "muted"), 8, 0, 1, 2)
+        ml.addWidget(label("Entités créées : Volume (dB), Mute, Preset, Saturation,\nLimiteur actif, Signal présent (coupé après 60 s de silence).", "muted"), 8, 0, 1, 2)
         ml.setRowStretch(9, 1)
         row.addWidget(mc, 1)
         # alertes
@@ -167,6 +167,7 @@ class MainWindow(QMainWindow):
         self.knob = KnobReader()
         self.mqtt = MqttBridge()
         self.updater = Updater(self.settings)
+        self.signal = SignalWatch(float(self.settings.value("signal/off_delay", 60)))
         self.clip = ClipWatch(float(self.settings.value("clip/threshold", -1.0)))
         self.clip.enabled = self.settings.value("clip/enabled", True, type=bool)
         self.tray = None
@@ -229,6 +230,11 @@ class MainWindow(QMainWindow):
         self.ctl.meters.connect(self.clip.feed)
         self.clip.alert.connect(self._clip)
         self.clip.cleared.connect(lambda: self.mqtt.publish_clip(False))
+        self.clip.limitChanged.connect(lambda m: self.mqtt.publish_limit(m, [self.display_name(4 + k) for k in range(4)]))
+        self.ctl.loaded.connect(self._names_to_dsp)
+        self.ctl.meters.connect(self.signal.feed)
+        self.signal.changed.connect(self.mqtt.publish_signal)
+        self.signal.changed.connect(self._signal_ui)
         self.ctl.stored.connect(self._archive)
         self.updater.available.connect(self._update_available)
         self.updater.progress.connect(lambda n, t: self._progress(n // 1024, max(t // 1024, 1), "Téléchargement (Ko)"))
@@ -272,6 +278,8 @@ class MainWindow(QMainWindow):
         h.addWidget(logo)
         t = label("DSP4x4 Studio", "h1"); h.addWidget(t)
         self.chip_dev = label("● Recherche du DSP…", "chip"); h.addWidget(self.chip_dev)
+        self.chip_sig = label("♪ signal", "chip"); self.chip_sig.setToolTip("Le DSP reçoit un signal audio")
+        self.chip_sig.setVisible(False); h.addWidget(self.chip_sig)
         self.chip_preset = QPushButton("Preset —"); self.chip_preset.setToolTip("Aller aux presets")
         self.chip_preset.clicked.connect(lambda: self.go("presets")); h.addWidget(self.chip_preset)
         h.addSpacing(10)
@@ -323,11 +331,22 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ noms
     def display_name(self, ch: int) -> str:
-        n = self.settings.value(f"names/{ch}", "")
-        return n or (P.IN_NAMES + P.OUT_NAMES)[ch]
+        """Nom affiché : le nom long du PC s'il correspond encore au nom gardé dans le DSP,
+        sinon celui du DSP (renommé ailleurs, ou PC qui ne le connaît pas)."""
+        from .edit import dsp_name
+        prog = self.ctl.prog
+        dev = (prog.inputs + prog.outputs)[ch].name if prog else ""
+        default = (P.IN_NAMES + P.OUT_NAMES)[ch]
+        pc = self.settings.value(f"names/{ch}", "")
+        if pc and (not self.ctl.connected or dsp_name(pc) == dsp_name(dev) or dev in ("", default)):
+            return pc
+        return dev or default
 
     def set_display_name(self, ch: int, name: str, refresh=True):
-        self.settings.setValue(f"names/{ch}", name.strip())
+        from .edit import dsp_name
+        name = name.strip()
+        self.settings.setValue(f"names/{ch}", name)
+        self.ed.rename(ch, name or (P.IN_NAMES + P.OUT_NAMES)[ch])
         if refresh:
             self.refresh_all()
 
@@ -461,8 +480,24 @@ class MainWindow(QMainWindow):
         run_installer(path)
         QApplication.instance().quit()
 
+    def _signal_ui(self, on):
+        self.chip_sig.setVisible(on)
+
+    def _names_to_dsp(self):
+        """Noms donnés sur ce PC mais pas encore dans le DSP (voies restées à leur nom d'usine) : on les y écrit."""
+        prog = self.ctl.prog
+        for ch, c in enumerate(prog.inputs + prog.outputs):
+            pc = self.settings.value(f"names/{ch}", "")
+            if pc and c.name == (P.IN_NAMES + P.OUT_NAMES)[ch] and pc != c.name:
+                from .edit import dsp_name
+                n = dsp_name(pc)
+                for p in (prog, getattr(self.ctl, "_committed", None)):     # pas une modification à annuler
+                    if p is not None:
+                        (p.inputs + p.outputs)[ch].name = n
+                self.ctl.write(("name", ch), "set_channel_name", ch, n)
+
     def _clip(self, ch, lv):
-        name = self.display_name(ch)
+        name = self.display_name(ch) if ch >= 0 else "une entrée"
         msg = f"Saturation sur {name} ({lv:+.1f} dBFS) : baisse le gain ou le niveau de la source."
         self.toast("warn", msg)
         if self.tray and self.settings.value("clip/windows", True, type=bool):
