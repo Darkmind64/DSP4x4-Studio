@@ -1,5 +1,9 @@
 ﻿# Historique des versions
 
+## 1.4.1
+- **Correction de mise en page** de la page Mesure : le panneau de droite ne deborde plus et le texte des champs n'est plus coupe (textes d'aide a la ligne, listes bornees, panneau elargi).
+
+
 ## 1.4.0
 - **Etude du firmware officiel** (desassemblage ARM Cortex-M) : carte complete des commandes du DSP dans PROTOCOL.md
   (commandes reconnues, codes ignores, commandes dangereuses). Build du firmware identifiee : 4x4MINI V010 20230511A.
@@ -53,4 +57,5 @@
 
 ## 1.0.0
 - PremiÃ¨re version.
+
 

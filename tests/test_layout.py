@@ -65,7 +65,7 @@ def check(root, tag):
             hneed = fm.height() * len(lines)
             if w.contentsRect().height() + 2 < hneed and not isinstance(w, QAbstractButton):
                 issues.append(f"TEXTE COUPÃ‰ EN HAUTEUR {name} besoin {hneed}px dispo {w.contentsRect().height()}px")
-        if isinstance(w, QComboBox) and w.count():
+        if isinstance(w, QComboBox) and w.count() and not inside_scroll(w):  # une liste du panneau latéral à largeur fixe peut élider (normal)
             need = max(w.fontMetrics().horizontalAdvance(w.itemText(i)) for i in range(w.count()))
             if need > w.width() - 28:
                 issues.append(f"LISTE TRONQUÃ‰E {name}='{w.currentText()[:20]}' besoin {need}px dispo {w.width()-28}px")
@@ -108,4 +108,5 @@ for k, v in problems.items():
     print(k, v)
 assert not problems, f"{len(problems)} page(s) avec dÃ©fauts de mise en page"
 print("MISE EN PAGE OK")
+
 

@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QMessageBox,
-                               QProgressBar, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+                               QLabel, QProgressBar, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from dsp4x4 import protocol as P
 from dsp4x4 import response as R
@@ -235,8 +235,15 @@ class MeasurePage(Page):
         side.addWidget(lc)
         side.addStretch()
         holder = QWidget(); holder.setLayout(side)
+        # le panneau latéral a une largeur fixe : les textes d'aide (non coupés) et les combos au
+        # contenu long (nom du périphérique) imposaient sinon leur largeur et débordaient à droite.
+        for lb in holder.findChildren(QLabel):
+            lb.setWordWrap(True)
+        for cb in holder.findChildren(QComboBox):
+            cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            cb.setMinimumContentsLength(8)
         sc = QScrollArea(); sc.setWidget(holder); sc.setWidgetResizable(True); sc.setFrameShape(QFrame.NoFrame)
-        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); sc.setFixedWidth(Themed.theme.px(400))
+        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); sc.setFixedWidth(Themed.theme.px(430))
         sc.viewport().setAutoFillBackground(False)
         row.addWidget(sc)
         v.addLayout(row, 1)
