@@ -167,31 +167,38 @@ class BandPanel(QFrame):
             self.stop_listen(); return
         if not isinstance(self.key, int):
             self.b_listen.setChecked(False); return
+        outs = self.page.ed._outs(self.out)          # paire stéréo liée, ou sortie seule : l'écoute agit sur les deux
         o = self.page.ctl.prog.outputs[self.out]
-        self.aud = (self.out, self.key, o.peq[self.key].freq)
+        self.aud = (self.out, self.key, o.peq[self.key].freq, outs)
         self._write_aud()
-        low = P.db_to_gain(max(-59.5, P.gain_to_db(o.gain) - 10))
-        self.page.ctl.write(("gain", 4 + self.out), "set_gain", 4 + self.out, low)
+        for oi in outs:
+            g = self.page.ctl.prog.outputs[oi].gain
+            low = P.db_to_gain(max(-59.5, P.gain_to_db(g) - 10))
+            self.page.ctl.write(("gain", 4 + oi), "set_gain", 4 + oi, low)
         self.kg.setEnabled(False); self.kq.setEnabled(False); self.b_cut.setEnabled(True)
-        self.page.win.toast("info", "Écoute : la bande est accentuée de 10 dB, la sortie baissée de 10 dB")
+        n = " (paire stéréo)" if len(outs) > 1 else ""
+        self.page.win.toast("info", f"Écoute{n} : bande accentuée de 10 dB, sortie baissée de 10 dB")
 
     def _write_aud(self):
-        out, band, freq = self.aud
-        self.page.ctl.write(("peq", out, band), "set_peq", out, band,
-                            PeqBand(gain=P.db_to_peq_gain(10), freq=freq, q=P.q_to_idx(4.0), type=0, bypass=False))
+        out, band, freq, outs = self.aud
+        for oi in outs:
+            self.page.ctl.write(("peq", oi, band), "set_peq", oi, band,
+                                PeqBand(gain=P.db_to_peq_gain(10), freq=freq, q=P.q_to_idx(4.0), type=0, bypass=False))
 
     def stop_listen(self):
         if not self.aud:
             return
-        out, band, _ = self.aud
+        out, band, _, outs = self.aud
         self.aud = None
-        o = self.page.ctl.prog.outputs[out]
-        self.page.ctl.write(("peq", out, band), "set_peq", out, band, copy.copy(o.peq[band]))
-        self.page.ctl.write(("gain", 4 + out), "set_gain", 4 + out, o.gain)
+        for oi in outs:
+            o = self.page.ctl.prog.outputs[oi]
+            self.page.ctl.write(("peq", oi, band), "set_peq", oi, band, copy.copy(o.peq[band]))
+            self.page.ctl.write(("gain", 4 + oi), "set_gain", 4 + oi, o.gain)
         self._busy = True
         self.b_listen.setChecked(False)
         self._busy = False
         self.b_cut.setEnabled(False)
+        o = self.page.ctl.prog.outputs[self.out]
         if out == self.out and band == self.key:
             self.kf.setValue(o.peq[band].freq)
             self.kg.setEnabled(o.peq[band].type in (0, 1, 2)); self.kq.setEnabled(True)
@@ -199,7 +206,7 @@ class BandPanel(QFrame):
     def _cut_here(self):
         if not self.aud:
             return
-        out, band, freq = self.aud
+        out, band, freq, _ = self.aud
         self.stop_listen()
         self.page.ed.peq(out, band, type=0, freq=freq, gain=P.db_to_peq_gain(-6), q=P.q_to_idx(4.0), bypass=False)
         self.page.after_edit(band)
@@ -209,7 +216,7 @@ class BandPanel(QFrame):
         if self._busy:
             return
         if self.aud and "freq" in kw:               # pendant l'écoute, la fréquence balaie sans toucher au réglage
-            self.aud = (self.aud[0], self.aud[1], kw["freq"])
+            self.aud = (self.aud[0], self.aud[1], kw["freq"], self.aud[3])
             self._write_aud()
             return
         ed = self.page.ed

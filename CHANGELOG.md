@@ -1,5 +1,9 @@
 ﻿# Historique des versions
 
+## 1.4.2
+- **Ecoute d'une bande** : prise en charge du mode stereo. Quand une paire de sorties est liee, l'ecoute accentue la bande et baisse le niveau sur les deux sorties (avant : une seule, l'autre restait forte et masquait l'effet). Sortie seule : comportement inchange.
+
+
 ## 1.4.1
 - **Correction de mise en page** de la page Mesure : le panneau de droite ne deborde plus et le texte des champs n'est plus coupe (textes d'aide a la ligne, listes bornees, panneau elargi).
 
@@ -57,5 +61,6 @@
 
 ## 1.0.0
 - PremiÃ¨re version.
+
 
 
