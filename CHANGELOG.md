@@ -1,5 +1,14 @@
 ﻿# Historique des versions
 
+## 1.5.0
+- **Version du firmware affichee** : lue a la connexion (commande 0x52) et montree dans Reglages ; la page Diagnostic affiche la build decodee (modele + date) en plus du hexa.
+- **Generateur : balayage (sweep)** : un sinus parcourt les frequences tiers d'octave pour reperer les resonances a l'oreille.
+- **Sauvegarde complete automatique** (hebdomadaire, optionnelle) du DSP au demarrage, comme filet de securite.
+- **Courbe mesuree superposable sur le graphe de la Console** (bouton Mesure), en plus de la page Mesure.
+- **Copier une enceinte stereo entiere** (Out1->Out3 et Out2->Out4) en un clic, pour les systemes multivoies.
+- **Ecoute d'une bande** : n'apparie les deux voies que si c'est une vraie paire G/D (meme crossover ou liaison active), plus de melange grave/aigu sur un systeme multivoie ; avertit si l'EQ de la sortie est bypasse.
+- **Volume general et solo** : mutes des sorties coordonnes (plus de desynchronisation quand on les combine).
+
 ## 1.4.3
 - **Ecoute d'une bande** : agit desormais sur les deux voies de la paire materielle (Out1+Out2 ou Out3+Out4), que la liaison stereo soit active ou non, pour supprimer le desequilibre gauche/droite pendant le reglage.
 
@@ -65,6 +74,7 @@
 
 ## 1.0.0
 - PremiÃ¨re version.
+
 
 
 

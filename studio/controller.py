@@ -63,6 +63,7 @@ class Controller(QObject):
     undoState = Signal(bool, bool)
     stored = Signal(int, object)                # emplacement, Program enregistré
     loaded = Signal()                           # programme relu depuis le DSP (connexion, rappel)
+    firmware = Signal(str)                      # build du firmware lue à la connexion (0x52)
 
     def __init__(self) -> None:
         super().__init__()
@@ -72,7 +73,9 @@ class Controller(QObject):
         self.metering = True
         self.tone_active = False
         self.solo: int | None = None
-        self._solo_saved: list[bool] | None = None
+        self._mute_base: list[bool] | None = None      # mutes voulus par l'utilisateur, restaurés quand solo/mute général sont levés
+        self._mute_overrides: dict[str, list[bool]] = {}
+        self.fw_build = ""
         self._writes: "OrderedDict[tuple, tuple[str, tuple]]" = OrderedDict()
         self._wlock = threading.Lock()
         self._jobs: "queue.Queue[tuple[Callable, Callable | None]]" = queue.Queue()
@@ -163,9 +166,15 @@ class Controller(QObject):
         with self._wlock:
             self._writes.clear()       # rien d'ancien ne doit écraser l'état réel du DSP
         self.connected = True
+        try:
+            self.fw_build = self.dev.diag_ext().decode("ascii", "ignore").strip(" \x00")
+        except Exception:           # noqa: BLE001
+            self.fw_build = ""
         self.jobDone.emit(lambda _: self._loaded(prog, push=False), None)
         self.currentSlot.emit(slot)
         self.connectionChanged.emit(True, ident)
+        if self.fw_build:
+            self.firmware.emit(self.fw_build)
         # les 30 noms de presets (30 requêtes USB) sont lus ensuite, en tâche de fond :
         # l'interface est utilisable dès que le programme courant est chargé
         self.job(lambda d: self._read_names(), lambda n: isinstance(n, list) and self.presetNames.emit(n))
@@ -253,7 +262,7 @@ class Controller(QObject):
     def _loaded(self, prog: Program, push: bool) -> None:
         self.prog = prog
         self._committed = prog.clone()
-        self.solo, self._solo_saved = None, None
+        self.solo, self._mute_base, self._mute_overrides = None, None, {}
         self.programChanged.emit(prog)
         self.loaded.emit()
 
@@ -291,17 +300,27 @@ class Controller(QObject):
 
     # ------------------------------------------------------------------ solo
     def set_solo(self, out) -> None:
-        """Solo logiciel (une sortie ou un ensemble de sorties) : coupe les autres, restaure à la sortie du solo."""
+        """Solo logiciel (une sortie ou un ensemble de sorties) : coupe les autres, restaure à la levée."""
         keep = None if out is None else ({out} if isinstance(out, int) else set(out))
-        if self._solo_saved is None and keep is not None:
-            self._solo_saved = [o.mute for o in self.prog.outputs]
-        for k, o in enumerate(self.prog.outputs):
-            if keep is None:
-                o.mute = self._solo_saved[k] if self._solo_saved else o.mute
-            else:
-                o.mute = k not in keep
-            self.write(("mute", 4 + k), "set_mute", 4 + k, o.mute)
-        if out is None:
-            self._solo_saved = None
         self.solo = out
+        self.apply_mute_override("solo", None if keep is None else [k not in keep for k in range(4)])
+
+    def apply_mute_override(self, name: str, pattern: list[bool] | None) -> None:
+        """Forçage de mute superposable (solo, volume général…) : pattern[k]=True coupe la sortie k.
+        Plusieurs sources se cumulent ; la base (mutes voulus par l'utilisateur) est mémorisée une fois
+        et restaurée quand tous les forçages sont levés — solo et mute général ne se marchent plus dessus."""
+        if pattern is None:
+            self._mute_overrides.pop(name, None)
+        else:
+            self._mute_overrides[name] = list(pattern)
+        active = bool(self._mute_overrides)
+        if active and self._mute_base is None:
+            self._mute_base = [o.mute for o in self.prog.outputs]
+        base = self._mute_base if self._mute_base is not None else [o.mute for o in self.prog.outputs]
+        for k, o in enumerate(self.prog.outputs):
+            forced = any(ov[k] for ov in self._mute_overrides.values())
+            o.mute = True if forced else base[k]
+            self.write(("mute", 4 + k), "set_mute", 4 + k, o.mute)
+        if not active:
+            self._mute_base = None
         self.paramChanged.emit("mute")

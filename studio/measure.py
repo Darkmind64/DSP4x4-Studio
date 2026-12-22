@@ -197,6 +197,9 @@ class MeasurePage(Page):
         tl.addWidget(label("Signal"), 1, 0); tl.addWidget(self.t_mode, 1, 1)
         tl.addWidget(label("Fréquence"), 2, 0); tl.addWidget(self.t_freq, 2, 1)
         tl.addWidget(label("⚠ Baisse l'ampli avant d'envoyer du bruit.", "muted"), 3, 0, 1, 2)
+        self.b_sweep = QPushButton("Balayage ▶"); self.b_sweep.setCheckable(True)
+        self.b_sweep.setToolTip("Envoie un sinus qui parcourt les fréquences tiers d'octave, pour repérer les résonances à l'oreille")
+        tl.addWidget(self.b_sweep, 4, 0, 1, 2)
         side.addWidget(tc)
         # micro
         mc = card(); ml = QGridLayout(mc); ml.setContentsMargins(16, 14, 16, 14)
@@ -256,6 +259,8 @@ class MeasurePage(Page):
         self.a_out.currentIndexChanged.connect(self._out_changed)
         self.a_target.currentIndexChanged.connect(self._out_changed)
         self.timer = QTimer(self, interval=100, timeout=self._tick)
+        self.sweep_timer = QTimer(self, interval=350, timeout=self._sweep_step); self._sweep_i = 0
+        self.b_sweep.toggled.connect(self._sweep)
         self._fill_devices()
         self._auto_state = None
         self.results = load_results()
@@ -276,7 +281,26 @@ class MeasurePage(Page):
         if default is not None:
             self.m_dev.setCurrentIndex(default)
 
+    def _sweep(self, on):
+        if on:
+            self._sweep_i = 0
+            self.t_mode.setCurrentIndex(3)                  # Sinus
+            self.ctl.tone_active = True
+            self.sweep_timer.start(); self.b_sweep.setText("Balayage ■")
+        else:
+            self.sweep_timer.stop()
+            self.ctl.tone_active = False
+            self.ctl.write(("tone",), "test_tone", 0, 17)
+            self.b_sweep.setText("Balayage ▶")
+
+    def _sweep_step(self):
+        self._sweep_i = (self._sweep_i + 1) % len(P.TONE_FREQS)
+        self.t_freq.setCurrentIndex(self._sweep_i)
+        self.ctl.write(("tone",), "test_tone", 3, self._sweep_i)
+
     def _tone(self, *_):
+        if self.b_sweep.isChecked():                        # un réglage manuel arrête le balayage
+            self.b_sweep.setChecked(False)
         self.ctl.tone_active = self.t_mode.currentIndex() != 0
         self.ctl.write(("tone",), "test_tone", self.t_mode.currentIndex(), self.t_freq.currentIndex())
 

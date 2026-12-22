@@ -508,12 +508,22 @@ class DiagnosticPage(Page):
     def _ext_card(self):
         w = card(); l = QVBoxLayout(w); l.setContentsMargins(18, 16, 18, 16); l.setSpacing(8)
         l.addWidget(label("Bloc d'information étendu — commande 0x52 (23 octets)", "title"))
-        self.ext_out = self._mono(72)
+        l.addWidget(label("Donne la version exacte du firmware (modèle + date de compilation).", "muted"))
+        self.ext_build = label("—", "title")
+        self.ext_out = self._mono(48)
         b = QPushButton("Lire 0x52"); b.setObjectName("primary")
         b.clicked.connect(lambda: self._busy(b) and self.ctl.job(
-            lambda d: d.diag_ext(), lambda r: self._done(b, self.ext_out, r)))
-        l.addWidget(b, 0, Qt.AlignLeft); l.addWidget(self.ext_out)
+            lambda d: d.diag_ext(), lambda r: self._ext_done(b, r)))
+        l.addWidget(b, 0, Qt.AlignLeft); l.addWidget(self.ext_build); l.addWidget(self.ext_out)
         return w
+
+    def _ext_done(self, btn, r):
+        btn.setEnabled(True)
+        if isinstance(r, Exception):
+            self.ext_build.setText("erreur : " + str(r)); self.ext_out.setPlainText(""); return
+        data = bytes(r)
+        self.ext_build.setText(data.decode("ascii", "ignore").strip(" \x00") or "(vide)")
+        self.ext_out.setPlainText(_hexdump(data))
 
     # ---- 0x50 : octet d'état indexé
     def _status_card(self):

@@ -125,6 +125,13 @@ class SettingsPage(Page):
         b_up = QPushButton("Vérifier maintenant")
         self.u_status = label(f"Version installée : {__version__}", "muted")
         ul.addWidget(self.u_auto, 1, 0); ul.addWidget(b_up, 1, 1); ul.addWidget(self.u_status, 2, 0, 1, 3)
+        self.b_auto_bak = QCheckBox("Sauvegarde complète automatique du DSP (une fois par semaine)")
+        self.b_auto_bak.setChecked(s.value("backup/auto", True, type=bool))
+        self.b_auto_bak.toggled.connect(lambda on: s.setValue("backup/auto", on))
+        ul.addWidget(self.b_auto_bak, 3, 0, 1, 3)
+        self.fw_lbl = label(f"Firmware du DSP : {win.fw_build or '— (lu à la connexion)'}", "muted")
+        win.ctl.firmware.connect(lambda b: self.fw_lbl.setText(f"Firmware du DSP : {b}"))
+        ul.addWidget(self.fw_lbl, 4, 0, 1, 3)
         ul.setColumnStretch(2, 1)
         self.u_auto.toggled.connect(lambda on: s.setValue("update/auto", on))
         b_up.clicked.connect(lambda: (self.u_status.setText("Vérification…"), win.updater.check(manual=True)))
@@ -164,6 +171,7 @@ class MainWindow(QMainWindow):
         Themed.theme = self.theme
         QApplication.instance().setStyleSheet(qss(self.theme))
         self.setWindowTitle("DSP4x4 Studio")
+        self.fw_build = ""
         self.setWindowIcon(app_icon(self.theme.accent))
         self.resize(1440, 900)
         self.setMinimumSize(1180, 760)
@@ -231,6 +239,8 @@ class MainWindow(QMainWindow):
         self.master.changed.connect(self._master_ui)
         self.master.changed.connect(lambda *_: self._publish_state())
         self.ctl.loaded.connect(self.master.reset)
+        self.ctl.loaded.connect(self._maybe_auto_backup)
+        self.ctl.firmware.connect(self._firmware)
         self.knob.turned.connect(self.master.nudge)
         self.knob.pressed.connect(self.master.toggle_mute)
         self.mqtt.command.connect(self._mqtt_cmd)
@@ -408,6 +418,32 @@ class MainWindow(QMainWindow):
             self.refresh_all()
 
     # ------------------------------------------------------------------ état
+    def _firmware(self, build):
+        self.fw_build = build
+        self.chip_dev.setToolTip(f"Firmware du DSP : {build}")
+
+    def _maybe_auto_backup(self):
+        """Filet de sécurité : au 1er chargement d'une session, si aucune sauvegarde de moins de 7 jours
+        n'existe, enregistre une sauvegarde complète du DSP en tâche de fond."""
+        if getattr(self, "_auto_bak_done", False) or not self.ctl.connected or not self.settings.value("backup/auto", True, type=bool):
+            return
+        self._auto_bak_done = True
+        from .pages_tools import DOCS
+        import time as _t
+        bak = DOCS / "Sauvegardes"; bak.mkdir(parents=True, exist_ok=True)
+        if any(_t.time() - f.stat().st_mtime < 7 * 86400 for f in bak.glob("*.json")):
+            return
+
+        def done(data):
+            if isinstance(data, Exception):
+                return
+            import json as _j
+            fn = bak / f"DSP4x4 {_t.strftime('%Y-%m-%d %H-%M-%S')} (auto).json"
+            fn.write_text(_j.dumps(data, indent=1), encoding="utf-8")
+            self.ctl.reload()
+            self.toast("ok", f"Sauvegarde automatique enregistrée : {fn.name}")
+        self.ctl.job(lambda dev: dev.full_backup(), done)
+
     def _conn(self, ok, info):
         self._conn_state = (ok, info)
         self._conn_text()

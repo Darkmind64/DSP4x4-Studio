@@ -53,14 +53,9 @@ class Master(QObject):
     def set_mute(self, on: bool) -> None:
         if on == self.muted:
             return
-        outs = self.ed.prog.outputs
-        if on:
-            self._saved = [o.mute for o in outs]          # on restaure les mutes individuels ensuite
-        for k, o in enumerate(outs):
-            o.mute = True if on else getattr(self, "_saved", [False] * 4)[k]
-            self.ed.ctl.write(("mute", 4 + k), "set_mute", 4 + k, o.mute)
         self.muted = on
-        self.ed.ctl.edited("mute")
+        # passe par le forçage partagé du contrôleur : se superpose proprement au solo sans désync.
+        self.ed.ctl.apply_mute_override("master", [True] * 4 if on else None)
         self.changed.emit(self.db, self.muted)
 
     def toggle_mute(self) -> None:

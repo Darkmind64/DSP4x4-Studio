@@ -167,10 +167,10 @@ class BandPanel(QFrame):
             self.stop_listen(); return
         if not isinstance(self.key, int):
             self.b_listen.setChecked(False); return
-        # l'écoute agit sur les DEUX voies de la paire matérielle (Out1+Out2 ou Out3+Out4), liées ou non,
-        # pour ne pas créer de déséquilibre gauche/droite pendant le réglage.
-        outs = sorted({self.out, self.out ^ 1})
         o = self.page.ctl.prog.outputs[self.out]
+        if o.eq_bypass:
+            self.page.win.toast("warn", "L'EQ de cette sortie est bypassé : l'accentuation ne s'entendra pas")
+        outs = self._audition_outs()
         self.aud = (self.out, self.key, o.peq[self.key].freq, outs)
         self._write_aud()
         for oi in outs:
@@ -180,6 +180,17 @@ class BandPanel(QFrame):
         self.kg.setEnabled(False); self.kq.setEnabled(False); self.b_cut.setEnabled(True)
         n = " (les deux voies de la paire)" if len(outs) > 1 else ""
         self.page.win.toast("info", f"Écoute{n} : bande accentuée de 10 dB, sortie baissée de 10 dB")
+
+    def _audition_outs(self):
+        """Paire G/D si c'en est vraiment une (liaison active, ou sorties voisines au même crossover),
+        sinon la sortie seule — on n'apparie pas un grave et un aigu (3 voies) ni un sub et un satellite."""
+        out, pair = self.out, self.out ^ 1
+        outs = self.page.ctl.prog.outputs
+        if self.page.ed.linked(out + 4):
+            return sorted({out, pair})
+        a, b = outs[out], outs[pair]
+        same_xover = (a.hpf_freq, a.hpf_type, a.lpf_freq, a.lpf_type) == (b.hpf_freq, b.hpf_type, b.lpf_freq, b.lpf_type)
+        return sorted({out, pair}) if same_xover else [out]
 
     def _write_aud(self):
         out, band, freq, outs = self.aud
@@ -270,7 +281,10 @@ class ConsolePage(Page):
         self.b_all = QPushButton("Toutes les sorties"); self.b_all.setCheckable(True); self.b_all.setObjectName("small")
         self.b_sum = QPushButton("Somme"); self.b_sum.setCheckable(True); self.b_sum.setObjectName("small")
         self.b_eqbyp = QPushButton("EQ bypass"); self.b_eqbyp.setCheckable(True); self.b_eqbyp.setObjectName("small")
-        for b in (self.b_eqbyp, self.b_phase, self.b_all, self.b_sum):
+        self.b_meas = QPushButton("Mesure"); self.b_meas.setCheckable(True); self.b_meas.setObjectName("small")
+        self.b_meas.setToolTip("Superpose la dernière mesure enregistrée de cette sortie (page Mesure)")
+        self._results = {}
+        for b in (self.b_eqbyp, self.b_meas, self.b_phase, self.b_all, self.b_sum):
             head.addWidget(b)
         gl.addLayout(head)
         self.graph = EqGraph(); self.graph.setMinimumHeight(160); gl.addWidget(self.graph, 1)
@@ -299,9 +313,17 @@ class ConsolePage(Page):
         self.b_all.toggled.connect(lambda on: (setattr(self.graph, "show_others", on), self.graph.update()))
         self.b_sum.toggled.connect(lambda on: (setattr(self.graph, "show_sum", on), self.graph.update()))
         self.b_eqbyp.toggled.connect(lambda on: self._busy or (self.ed.eq_bypass(self.sel_out, on), self.graph.update()))
+        self.b_meas.toggled.connect(self._toggle_meas)
         self._busy = False
         self.ctl.meters.connect(self._meters)
         self.ctl.programChanged.connect(lambda _p: self.band.stop_listen())
+
+    def _toggle_meas(self, on):
+        from .measure import load_results
+        self._results = load_results() if on else {}
+        if on and self.sel_out not in self._results:
+            self.win.toast("info", "Aucune mesure enregistrée pour cette sortie (fais-en une dans Mesure)")
+        self.refresh()
 
     def _graph_edit(self, key):
         o = self.ctl.prog.outputs[self.sel_out]
@@ -404,6 +426,11 @@ class ConsolePage(Page):
         o = prog.outputs[self.sel_out]
         self.graph.out = o
         self.graph.others = prog.outputs
+        if self.b_meas.isChecked() and self.sel_out in getattr(self, "_results", {}):
+            from .measure import result_overlays
+            self.graph.overlays = result_overlays(self._results[self.sel_out], Themed.theme)
+        else:
+            self.graph.overlays = []
         self.gtitle.setText(f"{self.win.display_name(4 + self.sel_out)} · Égaliseur & crossover")
         self._busy = True
         self.b_eqbyp.setChecked(o.eq_bypass)
@@ -716,6 +743,13 @@ class RoutingPage(Page):
         cr.addWidget(self.c_src); cr.addWidget(label("→")); cr.addWidget(self.c_dst); cr.addWidget(bc)
         ll.addLayout(cr)
         ll.addWidget(label("Entrée → entrée ou sortie → sortie. Le routage de la sortie cible est conservé.", "muted"))
+        ll.addSpacing(12)
+        ll.addWidget(label("Copier une enceinte stéréo entière", "title"))
+        ll.addWidget(label("Duplique les deux voies d'un côté vers l'autre (Out1→Out3 et Out2→Out4),\npour un système multivoie. Le routage des sorties cibles est conservé.", "muted"))
+        sp = QHBoxLayout()
+        b_gd = QPushButton("Gauche → Droite"); b_dg = QPushButton("Droite → Gauche")
+        b_gd.clicked.connect(lambda: self._copy_speaker(0)); b_dg.clicked.connect(lambda: self._copy_speaker(1))
+        sp.addWidget(b_gd); sp.addWidget(b_dg); ll.addLayout(sp)
         ll.addStretch()
         row.addWidget(lc, 1)
         v.addLayout(row)
@@ -729,6 +763,14 @@ class RoutingPage(Page):
             return
         self.ed.copy_channel(s, d)
         self.win.toast("ok", f"{CH_NAMES[s]} copié vers {CH_NAMES[d]}")
+
+    def _copy_speaker(self, side):
+        """side 0 : Out1,Out2 (G) → Out3,Out4 (D) ; side 1 : l'inverse. Routage des cibles conservé."""
+        pairs = [(4, 6), (5, 7)] if side == 0 else [(6, 4), (7, 5)]
+        for src, dst in pairs:
+            self.ed.copy_channel(src, dst)
+        self.win.refresh_all()
+        self.win.toast("ok", "Enceinte copiée " + ("Gauche → Droite" if side == 0 else "Droite → Gauche"))
 
     def _matrix(self, o):
         if self._busy:
