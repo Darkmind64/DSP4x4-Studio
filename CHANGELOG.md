@@ -1,5 +1,9 @@
 ﻿# Historique des versions
 
+## 1.4.3
+- **Ecoute d'une bande** : agit desormais sur les deux voies de la paire materielle (Out1+Out2 ou Out3+Out4), que la liaison stereo soit active ou non, pour supprimer le desequilibre gauche/droite pendant le reglage.
+
+
 ## 1.4.2
 - **Ecoute d'une bande** : prise en charge du mode stereo. Quand une paire de sorties est liee, l'ecoute accentue la bande et baisse le niveau sur les deux sorties (avant : une seule, l'autre restait forte et masquait l'effet). Sortie seule : comportement inchange.
 
@@ -61,6 +65,7 @@
 
 ## 1.0.0
 - PremiÃ¨re version.
+
 
 
 

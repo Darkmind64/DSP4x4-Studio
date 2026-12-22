@@ -167,7 +167,9 @@ class BandPanel(QFrame):
             self.stop_listen(); return
         if not isinstance(self.key, int):
             self.b_listen.setChecked(False); return
-        outs = self.page.ed._outs(self.out)          # paire stéréo liée, ou sortie seule : l'écoute agit sur les deux
+        # l'écoute agit sur les DEUX voies de la paire matérielle (Out1+Out2 ou Out3+Out4), liées ou non,
+        # pour ne pas créer de déséquilibre gauche/droite pendant le réglage.
+        outs = sorted({self.out, self.out ^ 1})
         o = self.page.ctl.prog.outputs[self.out]
         self.aud = (self.out, self.key, o.peq[self.key].freq, outs)
         self._write_aud()
@@ -176,7 +178,7 @@ class BandPanel(QFrame):
             low = P.db_to_gain(max(-59.5, P.gain_to_db(g) - 10))
             self.page.ctl.write(("gain", 4 + oi), "set_gain", 4 + oi, low)
         self.kg.setEnabled(False); self.kq.setEnabled(False); self.b_cut.setEnabled(True)
-        n = " (paire stéréo)" if len(outs) > 1 else ""
+        n = " (les deux voies de la paire)" if len(outs) > 1 else ""
         self.page.win.toast("info", f"Écoute{n} : bande accentuée de 10 dB, sortie baissée de 10 dB")
 
     def _write_aud(self):
