@@ -1,5 +1,12 @@
 ﻿# Historique des versions
 
+## 1.6.0
+- **Verificateur de configuration** : un bouton « Verifier la config » (page Presets) signale les erreurs probables avant livraison — sortie routee mais mutee, EQ bypasse alors que des bandes sont reglees, limiteur au-dessus de 0 dB, phase inversee sur une seule voie d'une paire, entree non routee, delai enorme, niveau tres bas, pleine bande.
+- **Courbe cible personnalisee** pour l'auto-EQ : charge une cible maison (frequence/dB), reutilisable (dossier Cibles).
+- **Export des mesures en CSV** (mesure / corrige / cible par sortie) ; la fiche PDF contient deja les courbes avant/apres.
+- **Sauvegardes copiees sur le NAS** : dossier reseau optionnel dans Reglages, applique aux sauvegardes manuelles et automatiques.
+- **Generateur a niveau reglable** depuis la page Mesure (pilote le volume general) et **affichage SPL** apres une calibration en un point (sonometre de reference).
+
 ## 1.5.0
 - **Version du firmware affichee** : lue a la connexion (commande 0x52) et montree dans Reglages ; la page Diagnostic affiche la build decodee (modele + date) en plus du hexa.
 - **Generateur : balayage (sweep)** : un sinus parcourt les frequences tiers d'octave pour reperer les resonances a l'oreille.
@@ -74,6 +81,7 @@
 
 ## 1.0.0
 - PremiÃ¨re version.
+
 
 
 

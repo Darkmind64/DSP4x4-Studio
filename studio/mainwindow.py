@@ -132,7 +132,13 @@ class SettingsPage(Page):
         self.fw_lbl = label(f"Firmware du DSP : {win.fw_build or '— (lu à la connexion)'}", "muted")
         win.ctl.firmware.connect(lambda b: self.fw_lbl.setText(f"Firmware du DSP : {b}"))
         ul.addWidget(self.fw_lbl, 4, 0, 1, 3)
-        ul.setColumnStretch(2, 1)
+        self.nas_path = QLineEdit(s.value("backup/nas", ""))
+        self.nas_path.setPlaceholderText(r"\\NAS\partage\DSP  ou  Z:\Sauvegardes")
+        self.nas_path.setToolTip("Les sauvegardes complètes y sont aussi copiées (redondance).")
+        self.nas_path.editingFinished.connect(lambda: s.setValue("backup/nas", self.nas_path.text()))
+        b_nas = QPushButton("Parcourir…"); b_nas.clicked.connect(self._pick_nas)
+        ul.addWidget(label("Sauvegarde réseau (NAS)"), 5, 0); ul.addWidget(self.nas_path, 5, 1); ul.addWidget(b_nas, 5, 2)
+        ul.setColumnStretch(1, 1); ul.setColumnStretch(2, 0)
         self.u_auto.toggled.connect(lambda on: s.setValue("update/auto", on))
         b_up.clicked.connect(lambda: (self.u_status.setText("Vérification…"), win.updater.check(manual=True)))
         win.updater.upToDate.connect(lambda v: self.u_status.setText(f"Version {v} : à jour"))
@@ -151,6 +157,12 @@ class SettingsPage(Page):
         b.clicked.connect(self._mqtt)
         win.knob.status.connect(self.k_status.setText)
         win.mqtt.status.connect(self.m_status.setText)
+
+    def _pick_nas(self):
+        from PySide6.QtWidgets import QFileDialog
+        d = QFileDialog.getExistingDirectory(self, "Dossier de sauvegarde réseau", self.nas_path.text() or "")
+        if d:
+            self.nas_path.setText(d); self.win.settings.setValue("backup/nas", d)
 
     def _mqtt(self):
         s = self.win.settings
@@ -442,7 +454,22 @@ class MainWindow(QMainWindow):
             fn.write_text(_j.dumps(data, indent=1), encoding="utf-8")
             self.ctl.reload()
             self.toast("ok", f"Sauvegarde automatique enregistrée : {fn.name}")
+            self.backup_to_nas(fn)
         self.ctl.job(lambda dev: dev.full_backup(), done)
+
+    def backup_to_nas(self, local_path):
+        """Copie optionnelle d'une sauvegarde vers un dossier réseau (NAS). Sans effet si non configuré."""
+        dest = self.settings.value("backup/nas", "")
+        if not dest:
+            return
+        import shutil
+        from pathlib import Path as _P
+        try:
+            d = _P(dest); d.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(str(local_path), str(d / _P(str(local_path)).name))
+            self.toast("ok", f"Copie réseau : {d}")
+        except Exception as e:  # noqa: BLE001
+            self.toast("warn", f"Copie réseau impossible : {e}")
 
     def _conn(self, ok, info):
         self._conn_state = (ok, info)

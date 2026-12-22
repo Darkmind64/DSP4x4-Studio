@@ -25,6 +25,22 @@ def measures_dir() -> Path:
     return pages_tools.DOCS / "Mesures"
 
 
+def cibles_dir() -> Path:
+    from . import pages_tools
+    return pages_tools.DOCS / "Cibles"
+
+
+def _read_points(path) -> list[tuple[float, float]]:
+    pts = []
+    for line in Path(path).read_text(errors="ignore").splitlines():
+        parts = line.replace(",", " ").replace(";", " ").split()
+        try:
+            pts.append((float(parts[0]), float(parts[1])))
+        except (ValueError, IndexError):
+            continue
+    return sorted(pts)
+
+
 def save_result(res: dict, folder: Path | None = None) -> Path:
     d = folder or measures_dir(); d.mkdir(parents=True, exist_ok=True)
     f = d / f"Out{res['out'] + 1}.json"
@@ -179,6 +195,10 @@ class MeasurePage(Page):
         super().__init__(ed, win)
         self.an = Analyzer() if sd else None
         self.sd = sd
+        self.targets = dict(TARGETS)
+        self._load_custom_targets()
+        off = self.win.settings.value("spl/offset", "")
+        self.spl_offset = float(off) if str(off) not in ("", "None") else None
         v = QVBoxLayout(self); v.setContentsMargins(16, 16, 16, 16); v.setSpacing(14)
         v.addWidget(label("Mesure et égalisation automatique", "h1"))
         row = QHBoxLayout(); row.setSpacing(14)
@@ -200,6 +220,14 @@ class MeasurePage(Page):
         self.b_sweep = QPushButton("Balayage ▶"); self.b_sweep.setCheckable(True)
         self.b_sweep.setToolTip("Envoie un sinus qui parcourt les fréquences tiers d'octave, pour repérer les résonances à l'oreille")
         tl.addWidget(self.b_sweep, 4, 0, 1, 2)
+        glv = QHBoxLayout()
+        b_gdn = QPushButton("−"); b_gup = QPushButton("+")
+        for b in (b_gdn, b_gup):
+            b.setMaximumWidth(Themed.theme.px(46))
+        self.gen_lvl = label("", "muted")
+        b_gdn.clicked.connect(lambda: self.win.master.nudge(-1)); b_gup.clicked.connect(lambda: self.win.master.nudge(1))
+        glv.addWidget(label("Niveau")); glv.addWidget(b_gdn); glv.addWidget(self.gen_lvl, 1); glv.addWidget(b_gup)
+        gw = QWidget(); gw.setLayout(glv); tl.addWidget(gw, 5, 0, 1, 2)
         side.addWidget(tc)
         # micro
         mc = card(); ml = QGridLayout(mc); ml.setContentsMargins(16, 14, 16, 14)
@@ -210,12 +238,16 @@ class MeasurePage(Page):
         self.b_rta = QPushButton("Démarrer l'analyseur"); self.b_rta.setCheckable(True); self.b_rta.setObjectName("primary")
         b_cal = QPushButton("Fichier de calibration…")
         ml.addWidget(self.b_rta, 3, 0, 1, 2); ml.addWidget(b_cal, 4, 0, 1, 2)
+        self.spl_ref = QDoubleSpinBox(); self.spl_ref.setRange(40, 130); self.spl_ref.setValue(94); self.spl_ref.setSuffix(" dB SPL")
+        b_spl = QPushButton("Caler le SPL"); b_spl.setToolTip("Joue un signal stable, lis le SPL sur un sonomètre, saisis-le ici puis cale :\nl'analyseur affichera ensuite le niveau en dB SPL.")
+        ml.addWidget(label("Réf."), 5, 0); ml.addWidget(self.spl_ref, 5, 1); ml.addWidget(b_spl, 6, 0, 1, 2)
+        b_spl.clicked.connect(self._cal_spl)
         side.addWidget(mc)
         # auto-EQ
         ac = card(); al = QGridLayout(ac); al.setContentsMargins(16, 14, 16, 14)
         al.addWidget(label("Égalisation automatique", "title"), 0, 0, 1, 2)
         self.a_out = QComboBox(); self.a_out.addItems(P.OUT_NAMES)
-        self.a_target = QComboBox(); self.a_target.addItems(list(TARGETS))
+        self.a_target = QComboBox(); self.a_target.addItems(list(self.targets))
         self.a_lo = QSpinBox(); self.a_lo.setRange(20, 2000); self.a_lo.setValue(40); self.a_lo.setSuffix(" Hz")
         self.a_hi = QSpinBox(); self.a_hi.setRange(200, 20000); self.a_hi.setValue(8000); self.a_hi.setSuffix(" Hz")
         self.a_n = QSpinBox(); self.a_n.setRange(1, 7); self.a_n.setValue(5)
@@ -230,6 +262,9 @@ class MeasurePage(Page):
         self.b_auto = QPushButton("Mesurer et corriger"); self.b_auto.setObjectName("primary")
         al.addWidget(self.a_prog, 8, 0, 1, 2); al.addWidget(self.b_auto, 9, 0, 1, 2)
         al.addWidget(label("La sortie est mise en solo, le bruit rose joue 6 s par position,\npuis les bandes libres sont réglées.", "muted"), 10, 0, 1, 2)
+        self.b_target = QPushButton("Cible perso…"); self.b_target.setToolTip("Charger une courbe cible (fréquence  dB par ligne)")
+        self.b_csv = QPushButton("Exporter les mesures (CSV)")
+        al.addWidget(self.b_target, 11, 0); al.addWidget(self.b_csv, 11, 1)
         side.addWidget(ac)
         lc = card(); ll = QVBoxLayout(lc); ll.setContentsMargins(16, 14, 16, 14)
         ll.addWidget(label("Alignement automatique", "title"))
@@ -258,9 +293,13 @@ class MeasurePage(Page):
         self.b_align.clicked.connect(self._align)
         self.a_out.currentIndexChanged.connect(self._out_changed)
         self.a_target.currentIndexChanged.connect(self._out_changed)
+        self.b_target.clicked.connect(self._load_target)
+        self.b_csv.clicked.connect(self._export_csv)
         self.timer = QTimer(self, interval=100, timeout=self._tick)
         self.sweep_timer = QTimer(self, interval=350, timeout=self._sweep_step); self._sweep_i = 0
         self.b_sweep.toggled.connect(self._sweep)
+        self.win.master.changed.connect(lambda db, m: self.gen_lvl.setText(f"{db:+.1f} dB" + (" · coupé" if m else "")))
+        self.gen_lvl.setText(f"{self.win.master.db:+.1f} dB")
         self._fill_devices()
         self._auto_state = None
         self.results = load_results()
@@ -333,11 +372,68 @@ class MeasurePage(Page):
                 self.an.cal = (a[:, 0], a[:, 1])
                 self.win.toast("ok", f"Calibration chargée ({len(pts)} points)")
 
+    def _load_custom_targets(self):
+        d = cibles_dir()
+        if not d.exists():
+            return
+        for f in sorted(d.glob("*.txt")):
+            pts = _read_points(f)
+            if len(pts) >= 2:
+                a = np.array(pts); fp, dbp = a[:, 0], a[:, 1]
+                self.targets[f.stem] = lambda ff, fp=fp, dbp=dbp: np.interp(np.log10(ff), np.log10(fp), dbp)
+
+    def _load_target(self):
+        fn, _ = QFileDialog.getOpenFileName(self, "Courbe cible (fréquence  dB par ligne)", str(cibles_dir()),
+                                            "Texte (*.txt *.csv *.frd)")
+        if not fn:
+            return
+        pts = _read_points(fn)
+        if len(pts) < 2:
+            self.win.toast("error", "Cible illisible : il faut au moins 2 lignes « fréquence dB »")
+            return
+        a = np.array(pts); fp, dbp = a[:, 0], a[:, 1]
+        name = Path(fn).stem
+        self.targets[name] = lambda ff, fp=fp, dbp=dbp: np.interp(np.log10(ff), np.log10(fp), dbp)
+        d = cibles_dir(); d.mkdir(parents=True, exist_ok=True)
+        (d / f"{name}.txt").write_text("\n".join(f"{x:g} {y:g}" for x, y in pts), encoding="utf-8")
+        if self.a_target.findText(name) < 0:
+            self.a_target.addItem(name)
+        self.a_target.setCurrentText(name)
+        self.win.toast("ok", f"Cible « {name} » chargée et ajoutée")
+
+    def _export_csv(self):
+        res = load_results()
+        if not res:
+            self.win.toast("warn", "Aucune mesure enregistrée à exporter")
+            return
+        import csv
+        d = measures_dir(); d.mkdir(parents=True, exist_ok=True)
+        fn = d / f"mesures_{time.strftime('%Y-%m-%d_%H-%M')}.csv"
+        cols = ["freq_hz"]
+        for o in sorted(res):
+            cols += [f"Out{o + 1}_mesure_dB", f"Out{o + 1}_corrige_dB", f"Out{o + 1}_cible_dB"]
+        with open(fn, "w", newline="", encoding="utf-8") as fp:
+            wr = csv.writer(fp); wr.writerow(cols)
+            for i, fr in enumerate(R.FREQS):
+                row = [f"{fr:.1f}"]
+                for o in sorted(res):
+                    r = res[o]; row += [f"{r['measured'][i]:.2f}", f"{r['corrected'][i]:.2f}", f"{r['target'][i]:.2f}"]
+                wr.writerow(row)
+        self.win.toast("ok", f"Mesures exportées : {fn.name}")
+
+    def _cal_spl(self):
+        if not (self.an and self.b_rta.isChecked()):
+            self.win.toast("warn", "Démarre l'analyseur et joue un signal stable avant de caler le SPL")
+            return
+        self.spl_offset = self.spl_ref.value() - self.an.level_dbfs()
+        self.win.settings.setValue("spl/offset", self.spl_offset)
+        self.win.toast("ok", f"SPL calibré (décalage {self.spl_offset:+.1f} dB) — niveau affiché en dB SPL")
+
     def _out_changed(self, *_):
         o = self.ctl.prog.outputs[self.a_out.currentIndex()]
         self.graph.out = o
         self.graph.others = self.ctl.prog.outputs
-        self.graph.target = TARGETS[self.a_target.currentText()](R.FREQS)
+        self.graph.target = self.targets[self.a_target.currentText()](R.FREQS)
         res = self.results.get(self.a_out.currentIndex())
         self.graph.overlays = result_overlays(res, Themed.theme) if res else []
         if res:
@@ -349,7 +445,8 @@ class MeasurePage(Page):
 
     def _tick(self):
         db = self.an.spectrum_db()
-        self.lvl.setText(f"Micro {self.an.level_dbfs():.0f} dBFS")
+        lvl = self.an.level_dbfs()
+        self.lvl.setText(f"{lvl + self.spl_offset:.0f} dB SPL" if self.spl_offset is not None else f"Micro {lvl:.0f} dBFS")
         if db is None:
             return
         cf = third_octave_centers()
@@ -420,7 +517,7 @@ class MeasurePage(Page):
         db = 10 * np.log10(st["acc"] / st["npos"] + 1e-20)
         meas = smooth_fraction(self.an.freqs, db, 6)
         o = self.ctl.prog.outputs[st["out"]]
-        target = TARGETS[self.a_target.currentText()](R.FREQS) + R.mag_db(
+        target = self.targets[self.a_target.currentText()](R.FREQS) + R.mag_db(
             R.xover_response(o.hpf_freq, o.hpf_type, True) * R.xover_response(o.lpf_freq, o.lpf_type, False))
         bands = auto_eq(meas, target, self.a_lo.value(), self.a_hi.value(), len(st["free"]),
                         max_boost=self.a_boost.value())

@@ -42,7 +42,9 @@ class PresetsPage(Page):
         hd = QHBoxLayout(); hd.addWidget(label("Presets et sauvegardes", "h1")); hd.addStretch()
         b_diff = QPushButton("Comparer deux réglages…"); b_pdf = QPushButton("Fiche d'installation PDF…")
         b_hist = QPushButton("Historique…")
-        hd.addWidget(b_hist); hd.addWidget(b_diff); hd.addWidget(b_pdf)
+        b_check = QPushButton("Vérifier la config")
+        b_check.clicked.connect(lambda: __import__("studio.check", fromlist=["x"]).ConfigCheckDialog(self.win).exec())
+        hd.addWidget(b_check); hd.addWidget(b_hist); hd.addWidget(b_diff); hd.addWidget(b_pdf)
         b_hist.clicked.connect(lambda: __import__("studio.history", fromlist=["x"]).HistoryDialog(
             self.win, self.win.history_dir(), self.lib_dir).exec())
         b_diff.clicked.connect(self._diff); b_pdf.clicked.connect(self._pdf)
@@ -219,6 +221,7 @@ class PresetsPage(Page):
             self._fill_lib()
             self.ctl.reload()
             self.win.toast("ok", f"Sauvegarde complète enregistrée : {fn.name}")
+            self.win.backup_to_nas(fn)
         self.win.toast("info", "Sauvegarde du DSP en cours…")
         self.ctl.job(lambda dev: dev.full_backup(lambda n, t: self.ctl.progress.emit(n, t, "Lecture des presets")), done)
 
