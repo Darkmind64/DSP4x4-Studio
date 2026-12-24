@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import faulthandler
 import logging
 import os
@@ -57,10 +58,8 @@ def setup(folder: Path | None = None) -> Path:
 def _cleanup(d: Path, keep=20):
     reports = sorted(d.glob("crash-*.txt"))
     for f in reports[:-keep]:
-        try:
+        with contextlib.suppress(OSError):
             f.unlink()
-        except OSError:
-            pass
 
 
 def report_text(exc_type, exc, tb, thread="MainThread") -> str:

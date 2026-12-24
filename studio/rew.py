@@ -5,8 +5,18 @@ import math
 import re
 from pathlib import Path
 
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel,
-                               QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout)
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QPlainTextEdit,
+    QPushButton,
+    QVBoxLayout,
+)
 
 from dsp4x4 import protocol as P
 
@@ -15,7 +25,7 @@ TYPES = {"PK": 0, "PEQ": 0, "MODAL": 0, "LS": 1, "LSC": 1, "LSQ": 1, "LS6": 1, "
          "HS6": 2, "HS12": 2, "LP": 3, "LPQ": 3, "HP": 4, "HPQ": 4, "AP": 6}
 
 _NUM = r"([-+]?\d+(?:[.,]\d+)?)"
-_LINE = re.compile(r"filter\s*\d*\s*:\s*(ON|OFF)\s+([A-Z0-9]+)(.*)", re.I)
+_LINE = re.compile(r"filter\s*\d*\s*:\s*(ON|OFF)\s+([A-Z0-9]+)(.*)", re.IGNORECASE)
 
 
 def _f(x):
@@ -28,7 +38,7 @@ def parse(text: str) -> tuple[list[dict], list[str]]:
     preamp = None
     for raw in text.splitlines():
         line = raw.strip()
-        m = re.match(r"preamp\s*:\s*" + _NUM, line, re.I)
+        m = re.match(r"preamp\s*:\s*" + _NUM, line, re.IGNORECASE)
         if m:
             preamp = _f(m.group(1)); continue
         m = _LINE.search(line)
@@ -39,14 +49,14 @@ def parse(text: str) -> tuple[list[dict], list[str]]:
             continue
         if typ not in TYPES:
             warns.append(f"Type « {typ} » non pris en charge : ignoré"); continue
-        fm = re.search(r"Fc\s*" + _NUM + r"\s*(k?)Hz", rest, re.I)
+        fm = re.search(r"Fc\s*" + _NUM + r"\s*(k?)Hz", rest, re.IGNORECASE)
         if not fm:
             warns.append(f"Fréquence absente : « {line} »"); continue
         freq = _f(fm.group(1)) * (1000 if fm.group(2) else 1)
-        gm = re.search(r"Gain\s*" + _NUM, rest, re.I)
+        gm = re.search(r"Gain\s*" + _NUM, rest, re.IGNORECASE)
         gain = _f(gm.group(1)) if gm else 0.0
-        qm = re.search(r"\bQ\s*" + _NUM, rest, re.I)
-        bm = re.search(r"BW\s*(?:Oct)?\s*" + _NUM, rest, re.I)
+        qm = re.search(r"\bQ\s*" + _NUM, rest, re.IGNORECASE)
+        bm = re.search(r"BW\s*(?:Oct)?\s*" + _NUM, rest, re.IGNORECASE)
         if qm:
             q = _f(qm.group(1))
         elif bm:

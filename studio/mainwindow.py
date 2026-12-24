@@ -4,26 +4,52 @@ from __future__ import annotations
 import sys
 
 from PySide6.QtCore import QProcess, QRectF, QSettings, Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QAction, QColor, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout,
-                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QProgressBar, QPushButton, QScrollArea,
-                               QSizePolicy, QSpinBox, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
+from PySide6.QtGui import (
+    QColor,
+    QDesktopServices,
+    QIcon,
+    QKeySequence,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QShortcut,
+)
+from PySide6.QtWidgets import (
+    QApplication,
+    QButtonGroup,
+    QCheckBox,
+    QDoubleSpinBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QSpinBox,
+    QStackedWidget,
+    QSystemTrayIcon,
+    QVBoxLayout,
+    QWidget,
+)
 
 from dsp4x4 import protocol as P
 
-from . import __version__
+from . import __version__, crash, history, skins
 from .controller import Controller
 from .edit import Editor
-from . import crash, history
 from .integrations import ClipWatch, KnobReader, Master, MqttBridge, SignalWatch
-from .updater import Updater, run_installer
 from .measure import MeasurePage
-from .pages_main import ConsolePage, InputsPage, OutputsPage, RoutingPage, Page
+from .pages_main import ConsolePage, InputsPage, OutputsPage, Page, RoutingPage
 from .pages_tools import DiagnosticPage, PresetsPage, ToolsPage, slot_name
-from . import skins
-from .theme import FAMILIES, THEMES, qss
+from .theme import THEMES, qss
+from .updater import Updater, run_installer
 from .widgets import NavButton, Themed, card, label
-
 
 SETTINGS = ("AAMI", "DSP4x4 Studio")      # remplacé par les tests (réglages isolés)
 
@@ -422,7 +448,6 @@ class MainWindow(QMainWindow):
         return dev or default
 
     def set_display_name(self, ch: int, name: str, refresh=True):
-        from .edit import dsp_name
         name = name.strip()
         self.settings.setValue(f"names/{ch}", name)
         self.ed.rename(ch, name or (P.IN_NAMES + P.OUT_NAMES)[ch])
@@ -440,8 +465,11 @@ class MainWindow(QMainWindow):
         if getattr(self, "_auto_bak_done", False) or not self.ctl.connected or not self.settings.value("backup/auto", True, type=bool):
             return
         self._auto_bak_done = True
-        from .pages_tools import DOCS
         import time as _t
+
+        from PySide6.QtCore import QTimer
+
+        from .pages_tools import DOCS
         bak = DOCS / "Sauvegardes"; bak.mkdir(parents=True, exist_ok=True)
         if any(_t.time() - f.stat().st_mtime < 7 * 86400 for f in bak.glob("*.json")):
             return
@@ -455,7 +483,7 @@ class MainWindow(QMainWindow):
             self.ctl.reload()
             self.toast("ok", f"Sauvegarde automatique enregistrée : {fn.name}")
             self.backup_to_nas(fn)
-        self.ctl.job(lambda dev: dev.full_backup(), done)
+        QTimer.singleShot(2000, lambda: self.ctl.job(lambda dev: dev.full_backup(), done))
 
     def backup_to_nas(self, local_path):
         """Copie optionnelle d'une sauvegarde vers un dossier réseau (NAS). Sans effet si non configuré."""

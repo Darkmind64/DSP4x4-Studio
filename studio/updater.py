@@ -105,7 +105,7 @@ class Updater(QObject):
                     f.write(chunk); got += len(chunk)
                     self.progress.emit(got, total)
             if asset.get("size") and dest.stat().st_size != asset["size"]:
-                raise IOError("téléchargement incomplet")
+                raise OSError("téléchargement incomplet")
             self.downloaded.emit(str(dest))
         except Exception as e:      # noqa: BLE001
             self.failed.emit(f"Téléchargement impossible : {e}")

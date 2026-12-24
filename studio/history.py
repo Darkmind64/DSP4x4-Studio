@@ -1,6 +1,7 @@
 """Historique automatique : chaque enregistrement dans le DSP est aussi archivé, daté, sur le PC."""
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import time
@@ -8,8 +9,15 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QPushButton, QTableWidget, QTableWidgetItem,
-                               QVBoxLayout)
+from PySide6.QtWidgets import (
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+)
 
 from dsp4x4.model import Program
 
@@ -27,10 +35,8 @@ def save(folder: Path, prog: Program, slot: int, display_names: list[str], when:
     f.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     entries = entries_of(folder)
     for old in entries[KEEP:]:
-        try:
+        with contextlib.suppress(OSError):
             old["path"].unlink()
-        except OSError:
-            pass
     return f
 
 

@@ -15,9 +15,22 @@ import threading
 
 import numpy as np
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QHeaderView, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel,
-                               QMessageBox, QProgressBar, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
-                               QVBoxLayout)
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+)
 
 from dsp4x4 import protocol as P
 
@@ -101,7 +114,7 @@ def plan_delays(arrivals: dict[int, float], current: dict[int, int]) -> dict[int
     latest = max(arrivals.values())
     out = {}
     for o, t in arrivals.items():
-        add = int(round((latest - t) * P.SAMPLE_RATE))
+        add = round((latest - t) * P.SAMPLE_RATE)
         out[o] = int(np.clip(current.get(o, 0) + add, 0, P.DELAY_MAX))
     # on retire le délai commun inutile
     m = min(out.values())

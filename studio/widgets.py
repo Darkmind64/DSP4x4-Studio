@@ -1,16 +1,25 @@
 """Widgets dessinés à la main : bouton rotatif, fader, vumètre, tranche de console, navigation."""
 from __future__ import annotations
 
+import contextlib
 import math
-from typing import Callable
+from collections.abc import Callable
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
-                               QInputDialog)
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
-from .theme import Theme
 from . import skins
+from .theme import Theme
 
 MONO = QFont("JetBrains Mono")
 MONO.setStyleHint(QFont.Monospace)
@@ -86,7 +95,7 @@ class Knob(QWidget):
         return self._v
 
     def setValue(self, v: int, emit: bool = False) -> None:
-        v = max(self.lo, min(self.hi, int(round(v))))
+        v = max(self.lo, min(self.hi, round(v)))
         if v != self._v:
             self._v = v
             self.update()
@@ -100,10 +109,8 @@ class Knob(QWidget):
         if e.button() == Qt.RightButton and self.parse:
             txt, ok = QInputDialog.getText(self, self.title, f"{self.title} :", text=self.fmt(self._v))
             if ok:
-                try:
+                with contextlib.suppress(ValueError):
                     self.setValue(self.parse(txt), emit=True)
-                except ValueError:
-                    pass
             return
         self._drag = (e.position().y(), self._v)
 
@@ -195,7 +202,7 @@ class Fader(QWidget):
         return self._v
 
     def setValue(self, v, emit=False):
-        v = max(self.lo, min(self.hi, int(round(v))))
+        v = max(self.lo, min(self.hi, round(v)))
         if v != self._v:
             self._v = v
             self.update()
@@ -348,7 +355,7 @@ def _path(spec) -> QPainterPath:
                 i += 1
                 if cmd == "Z":
                     path.closeSubpath(); continue
-        n = lambda k: float(toks[i + k])
+        n = lambda k, i=i: float(toks[i + k])
         if cmd == "M":
             cur = QPointF(n(0), n(1)); path.moveTo(cur); i += 2
         elif cmd == "L":

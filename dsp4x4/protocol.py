@@ -96,7 +96,7 @@ def gain_to_db(raw: int) -> float:
 
 def db_to_gain(db: float) -> int:
     db = clamp(db, -60.0, 12.0)
-    return int(round((db + 60) / 0.5)) if db < -20 else int(round(db * 10 + 280))
+    return round((db + 60) / 0.5) if db < -20 else round(db * 10 + 280)
 
 
 def peq_gain_to_db(raw: int) -> float:
@@ -104,7 +104,7 @@ def peq_gain_to_db(raw: int) -> float:
 
 
 def db_to_peq_gain(db: float) -> int:
-    return int(round(clamp(db, -12, 12) * 10 + 120))
+    return round(clamp(db, -12, 12) * 10 + 120)
 
 
 def idx_to_freq(idx: int) -> float:
@@ -112,7 +112,7 @@ def idx_to_freq(idx: int) -> float:
 
 
 def freq_to_idx(hz: float) -> int:
-    return int(round(clamp(30 * math.log2(max(hz, 1) / 19.7), 0, FREQ_MAX)))
+    return round(clamp(30 * math.log2(max(hz, 1) / 19.7), 0, FREQ_MAX))
 
 
 def idx_to_q(idx: int) -> float:
@@ -120,7 +120,7 @@ def idx_to_q(idx: int) -> float:
 
 
 def q_to_idx(q: float) -> int:
-    return int(round(clamp(12 * math.log2(max(q, 0.01) / 0.4), 0, Q_MAX)))
+    return round(clamp(12 * math.log2(max(q, 0.01) / 0.4), 0, Q_MAX))
 
 
 def thr_to_db(raw: int) -> float:
@@ -128,7 +128,7 @@ def thr_to_db(raw: int) -> float:
 
 
 def db_to_thr(db: float, comp: bool = False) -> int:
-    return int(round(clamp((db + 90) * 2, 0, THR_COMP_MAX if comp else THR_GATE_MAX)))
+    return round(clamp((db + 90) * 2, 0, THR_COMP_MAX if comp else THR_GATE_MAX))
 
 
 def samples_to_ms(s: int) -> float:
@@ -136,7 +136,7 @@ def samples_to_ms(s: int) -> float:
 
 
 def ms_to_samples(ms: float) -> int:
-    return int(round(clamp(ms, 0, DELAY_MAX * 1000 / SAMPLE_RATE) * SAMPLE_RATE / 1000))
+    return round(clamp(ms, 0, DELAY_MAX * 1000 / SAMPLE_RATE) * SAMPLE_RATE / 1000)
 
 
 def ms_to_meters(ms: float, temp_c: float = 20.0) -> float:
@@ -185,7 +185,7 @@ class MeterFrame(list):
     limit = 0          # bit k = limiteur de la sortie k en action
     in_clip = False    # une entrée sature (après le gain d'entrée)
     flag26 = 0         # octet 26 : présence de signal (mesuré : 1 avec musique, 0 au silence)
-    raw: list = []     # niveaux bruts 24 bits
+    raw: tuple = ()    # niveaux bruts 24 bits (réassigné par instance dans parse_meters)
 
     @property
     def signal(self) -> bool:

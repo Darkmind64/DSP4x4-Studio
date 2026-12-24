@@ -6,13 +6,14 @@ import queue
 import threading
 import time
 from collections import OrderedDict
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+from dsp4x4 import DSP4x4, Program
+
 from .crash import log
-from dsp4x4 import DSP4x4, DeviceError, Program
-from dsp4x4 import protocol as P
 
 
 def program_ops(old: Program | None, new: Program) -> list[tuple[tuple, str, tuple]]:
@@ -76,9 +77,9 @@ class Controller(QObject):
         self._mute_base: list[bool] | None = None      # mutes voulus par l'utilisateur, restaurés quand solo/mute général sont levés
         self._mute_overrides: dict[str, list[bool]] = {}
         self.fw_build = ""
-        self._writes: "OrderedDict[tuple, tuple[str, tuple]]" = OrderedDict()
+        self._writes: OrderedDict[tuple, tuple[str, tuple]] = OrderedDict()
         self._wlock = threading.Lock()
-        self._jobs: "queue.Queue[tuple[Callable, Callable | None]]" = queue.Queue()
+        self._jobs: queue.Queue[tuple[Callable, Callable | None]] = queue.Queue()
         self._stop = threading.Event()
         self._undo: list[Program] = []
         self._redo: list[Program] = []
@@ -139,14 +140,14 @@ class Controller(QObject):
                     last_meter = time.monotonic()
                     try:
                         self.meters.emit(self.dev.meters())
-                    except Exception:           # noqa: BLE001
-                        pass
+                    except Exception as e:
+                        log.debug("lecture vumètres: %s", e)
                 else:
                     time.sleep(0.01)
 
     def _warn(self, text: str, level: str = "error") -> None:
+        """Journalise et évite de répéter le même message avant 15 s."""
         log.warning("%s : %s", level, text)
-        """Évite de répéter le même message toutes les 2 secondes."""
         now = time.monotonic()
         if text != getattr(self, "_last_msg", ("", 0))[0] or now - self._last_msg[1] > 15:
             self._last_msg = (text, now)

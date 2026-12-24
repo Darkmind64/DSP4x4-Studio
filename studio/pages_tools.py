@@ -7,21 +7,36 @@ import os
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QStandardPaths, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtCore import QUrl
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGridLayout,
-                               QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
-                               QPlainTextEdit, QPushButton, QSpinBox, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QGridLayout,
+    QHBoxLayout,
+    QInputDialog,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+)
 
 from dsp4x4 import Program
 from dsp4x4 import protocol as P
 
+from .eqgraph import EqGraph
 from .pages_main import Page
 from .widgets import card, label
-from .eqgraph import EqGraph
 
-from PySide6.QtCore import QStandardPaths
 DOCS = Path(QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation) or os.path.expanduser("~/Documents")) / "DSP4x4 Studio"
 
 
@@ -400,8 +415,8 @@ class ToolsPage(Page):
         c = 331.3 + 0.606 * self.temp.value()
         ds = [d.value() for d in self.dist]
         inc = [cb.isChecked() for cb in self.incl]
-        dmax = max([d for d, i in zip(ds, inc) if i] or [0])
-        return c, [((dmax - d) / c * 1000 if i else None) for d, i in zip(ds, inc)]
+        dmax = max([d for d, i in zip(ds, inc, strict=True) if i] or [0])
+        return c, [((dmax - d) / c * 1000 if i else None) for d, i in zip(ds, inc, strict=True)]
 
     def _calc(self):
         c, dl = self._delays()
@@ -536,9 +551,11 @@ class DiagnosticPage(Page):
         self.st_idx = QSpinBox(); self.st_idx.setRange(0, 255); self.st_idx.setPrefix("index ")
         b = QPushButton("Lire 0x50"); b.setObjectName("primary")
         self.st_out = label("—", "title")
-        b.clicked.connect(lambda: self._busy(b) and self.ctl.job(
-            lambda d, i=self.st_idx.value(): d.diag_status(i),
-            lambda v: self._status_done(b, v)))
+        def go_status():
+            idx = self.st_idx.value()
+            if self._busy(b):
+                self.ctl.job(lambda d: d.diag_status(idx), lambda v: self._status_done(b, v))
+        b.clicked.connect(go_status)
         r.addWidget(self.st_idx); r.addWidget(b); r.addSpacing(12); r.addWidget(self.st_out); r.addStretch()
         l.addLayout(r)
         return w
@@ -557,9 +574,11 @@ class DiagnosticPage(Page):
         self.sys_addr.setPrefix("0x"); self.sys_addr.setSingleStep(0x100)
         self.sys_len = QSpinBox(); self.sys_len.setRange(1, 32); self.sys_len.setValue(32); self.sys_len.setPrefix("len ")
         b = QPushButton("Lire 0x19"); b.setObjectName("primary")
-        b.clicked.connect(lambda: self._busy(b) and self.ctl.job(
-            lambda d, a=self.sys_addr.value(), n=self.sys_len.value(): (a, d.sys_read(a, n)),
-            lambda r: self._sys_done(b, r)))
+        def go_sys():
+            a, n = self.sys_addr.value(), self.sys_len.value()
+            if self._busy(b):
+                self.ctl.job(lambda d: (a, d.sys_read(a, n)), lambda r: self._sys_done(b, r))
+        b.clicked.connect(go_sys)
         r.addWidget(label("Adresse")); r.addWidget(self.sys_addr)
         r.addWidget(self.sys_len); r.addWidget(b); r.addStretch()
         l.addLayout(r)

@@ -1,20 +1,40 @@
 """Pages principales : Console, Sorties, Entrées, Routage."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
-
 import copy
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLineEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from dsp4x4 import protocol as P
 from dsp4x4.model import PeqBand
 
-from .edit import PAIR_NAMES, PAIRS, Editor
-from .eqgraph import EqGraph
-from .theme import BAND_COLORS, CHANNEL_COLORS
 from .banners import TouchBanner, make_banner
-from .widgets import ElidedLabel, ChannelStrip, CompCurve, Knob, Meter, Themed, card, label
+from .edit import PAIR_NAMES, Editor
+from .eqgraph import EqGraph
+from .theme import BAND_COLORS
+from .widgets import (
+    ChannelStrip,
+    CompCurve,
+    ElidedLabel,
+    Knob,
+    Meter,
+    Themed,
+    card,
+    label,
+)
 
 CH_NAMES = P.IN_NAMES + P.OUT_NAMES
 
@@ -34,7 +54,7 @@ def freq_parse(s):
 
 
 def ms_parse(s):
-    return int(round(float(s.lower().replace("ms", "").replace(",", ".").strip()) + 0)) - 1
+    return round(float(s.lower().replace("ms", "").replace(",", ".").strip()) + 0) - 1
 
 
 FMT_FREQ = lambda v: P.fmt_freq(P.idx_to_freq(v))
@@ -124,7 +144,7 @@ class BandPanel(QFrame):
         self.b_listen.setEnabled(isinstance(key, int))
         o = self.page.ctl.prog.outputs[out]
         self._busy = True
-        for k, (b, band) in enumerate(zip(self.rows, o.peq)):
+        for k, (b, band) in enumerate(zip(self.rows, o.peq, strict=True)):
             g = f"{P.peq_gain_to_db(band.gain):+5.1f}dB" if band.type in (0, 1, 2) else "       "
             short = ["PK", "LS", "HS", "LP", "HP", "AP1", "AP2"][band.type]
             b.setText(f"{k + 1} {short:<3} {P.fmt_freq(P.idx_to_freq(band.freq)):>9} {g} Q{P.idx_to_q(band.q):.2f}"
@@ -193,7 +213,7 @@ class BandPanel(QFrame):
         return sorted({out, pair}) if same_xover else [out]
 
     def _write_aud(self):
-        out, band, freq, outs = self.aud
+        _out, band, freq, outs = self.aud
         for oi in outs:
             self.page.ctl.write(("peq", oi, band), "set_peq", oi, band,
                                 PeqBand(gain=P.db_to_peq_gain(10), freq=freq, q=P.q_to_idx(4.0), type=0, bypass=False))
@@ -373,7 +393,7 @@ class ConsolePage(Page):
     def _meters(self, levels):
         lim = getattr(levels, "limit", 0)
         in_clip = getattr(levels, "in_clip", False)
-        for s, lv in zip(self.strips, levels):
+        for s, lv in zip(self.strips, levels, strict=False):
             s.meter.set_level(lv)
             clip = lv >= -0.1 or (s.ch < 4 and in_clip and lv > -3)
             s.set_flags(s.ch >= 4 and bool(lim >> (s.ch - 4) & 1), clip)
@@ -789,6 +809,6 @@ class RoutingPage(Page):
             for i in range(4):
                 b = self.cells[o, i]; on = bool(m >> i & 1)
                 b.setChecked(on); b.setText("●" if on else "")
-        for cb, ch in zip(self.links, (0, 2, 4, 6)):
+        for cb, ch in zip(self.links, (0, 2, 4, 6), strict=True):
             cb.setChecked(self.ed.linked(ch))
         self._busy = False

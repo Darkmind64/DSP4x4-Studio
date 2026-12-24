@@ -9,7 +9,13 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QLinearGradient,
+    QPainter,
+    QPen,
+)
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QSizePolicy, QWidget
 
 from . import skins
@@ -17,7 +23,7 @@ from .widgets import Themed
 
 
 class VuBridge(QWidget):
-    NAMES = ["OUT 1", "OUT 2", "OUT 3", "OUT 4"]
+    NAMES = ("OUT 1", "OUT 2", "OUT 3", "OUT 4")
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -54,7 +60,6 @@ class VuBridge(QWidget):
                 p.drawLine(ii, o)
                 t = QPointF(pivot.x() + (rad - 16) * math.sin(a), pivot.y() - (rad - 16) * math.cos(a))
                 p.drawText(QRectF(t.x() - 10, t.y() - 6, 20, 12), Qt.AlignCenter, f"{vu:+d}" if vu else "0")
-            red = QPainterPath()
             p.setPen(QPen(QColor("#B3261E"), 3)); p.setBrush(Qt.NoBrush)
             rr = QRectF(pivot.x() - rad, pivot.y() - rad, 2 * rad, 2 * rad)
             a0, a1 = math.degrees(self._ang(0)), math.degrees(self._ang(3))

@@ -1,9 +1,10 @@
 """Accès bas niveau au DSP 4x4 Mini par hidapi : requêtes, écriture des paramètres, presets, sauvegardes."""
 from __future__ import annotations
 
+import contextlib
 import threading
 import time
-from typing import Callable
+from collections.abc import Callable
 
 import hid
 
@@ -49,10 +50,8 @@ class DSP4x4:
     def close(self) -> None:
         with self._lock:
             if self._dev:
-                try:
+                with contextlib.suppress(Exception):
                     self._dev.close()
-                except Exception:
-                    pass
             self._dev = None
 
     def _drain(self) -> None:
@@ -114,7 +113,7 @@ class DSP4x4:
                             for i in range(P.DUMP_BLOCKS))
             return Program.from_dump(data)
 
-    def meters(self) -> "P.MeterFrame":
+    def meters(self) -> P.MeterFrame:
         msg = self.request([P.METER], P.METER, timeout=0.5)
         if len(msg) < 25:
             raise DeviceError("trame vumètres incomplète")

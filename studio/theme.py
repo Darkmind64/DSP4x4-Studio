@@ -59,7 +59,7 @@ class Theme:
         return col
 
     def px(self, v: float) -> int:
-        return int(round(v * self.scale))
+        return round(v * self.scale)
 
 
 _NOCT = Theme("Nocturne", "#0B0E13", "#10151C", "#151B24", "#1E2530", "#E6EDF3", "#8B98A9", "#3DD6F5", "#071318")
@@ -125,6 +125,7 @@ def load_fonts() -> None:
 def _arrows(t: Theme) -> dict[str, str]:
     """Petites flèches (listes déroulantes, compteurs) dessinées à la couleur du thème, en fichiers PNG."""
     import tempfile
+
     from PySide6.QtCore import QPointF, Qt
     from PySide6.QtGui import QPainter, QPixmap, QPolygonF
     d = os.path.join(tempfile.gettempdir(), "dsp4x4studio-arrows")
@@ -145,7 +146,7 @@ def _arrows(t: Theme) -> dict[str, str]:
 def qss(t: Theme) -> str:
     ar = _arrows(t)
     s = t.scale
-    fs = lambda v: f"{v * s:.0f}px"   # noqa: E731
+    fs = lambda v: f"{v * s:.0f}px"
     r, r2 = t.radius, max(3, t.radius - 4)
     up = "text-transform: uppercase;" if t.upper else ""
     card_bg = t.panel
@@ -162,12 +163,12 @@ QFrame#strip QPushButton#solo:checked {{ background: #F2C94C; color: #2A2723; }}
 QFrame#topbar {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #1C1D20, stop:1 #26282C); border-bottom: 3px solid #121315; }}
 """
     elif t.material == "glass":
-        extra = f"""
-QFrame#card {{ background: rgba(255,255,255,22); border: 1px solid rgba(255,255,255,50); }}
-QFrame#strip {{ background: rgba(255,255,255,16); border: 1px solid rgba(255,255,255,40); }}
-QFrame#topbar, QFrame#sidebar, QFrame#dock {{ background: rgba(255,255,255,18); border: 1px solid rgba(255,255,255,45); border-radius: 26px; }}
-QPushButton {{ border-radius: 16px; }}
-QPushButton#primary {{ background: #FFFFFF; color: #1E1B4B; }}
+        extra = """
+QFrame#card { background: rgba(255,255,255,22); border: 1px solid rgba(255,255,255,50); }
+QFrame#strip { background: rgba(255,255,255,16); border: 1px solid rgba(255,255,255,40); }
+QFrame#topbar, QFrame#sidebar, QFrame#dock { background: rgba(255,255,255,18); border: 1px solid rgba(255,255,255,45); border-radius: 26px; }
+QPushButton { border-radius: 16px; }
+QPushButton#primary { background: #FFFFFF; color: #1E1B4B; }
 """
     elif t.material == "soft":
         extra = f"""

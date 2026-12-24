@@ -1,14 +1,31 @@
 """Mesure acoustique : générateur du DSP, analyseur temps réel (micro), égalisation automatique."""
 from __future__ import annotations
 
+import contextlib
+import json
 import math
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QMessageBox,
-                               QLabel, QProgressBar, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
 
 from dsp4x4 import protocol as P
 from dsp4x4 import response as R
@@ -16,8 +33,6 @@ from dsp4x4 import response as R
 from .eqgraph import EqGraph
 from .pages_main import Page
 from .widgets import Themed, card, label
-import json
-import time
 
 
 def measures_dir() -> Path:
@@ -298,6 +313,7 @@ class MeasurePage(Page):
         self.timer = QTimer(self, interval=100, timeout=self._tick)
         self.sweep_timer = QTimer(self, interval=350, timeout=self._sweep_step); self._sweep_i = 0
         self.b_sweep.toggled.connect(self._sweep)
+        self.win.ctl.connectionChanged.connect(self._on_conn)
         self.win.master.changed.connect(lambda db, m: self.gen_lvl.setText(f"{db:+.1f} dB" + (" · coupé" if m else "")))
         self.gen_lvl.setText(f"{self.win.master.db:+.1f} dB")
         self._fill_devices()
@@ -530,11 +546,9 @@ class MeasurePage(Page):
                    measured=[round(float(x), 2) for x in meas_n], corrected=[round(float(x), 2) for x in corr],
                    target=[round(float(x), 2) for x in target])
         self.results[st["out"]] = res
-        try:
+        with contextlib.suppress(OSError):
             save_result(res)
-        except OSError:
-            pass
-        for k, (fi, gi, qi) in zip(st["free"], bands):
+        for k, (fi, gi, qi) in zip(st["free"], bands, strict=True):
             self.ed.peq(st["out"], k, freq=fi, gain=gi, q=qi, type=0, bypass=False)
         self.a_prog.setValue(100)
         self.win.refresh_all()
@@ -551,6 +565,20 @@ class MeasurePage(Page):
             self.a_out.setItemText(o, self.win.display_name(4 + o))
         self._out_changed()
 
+    def _stop_signal(self):
+        """Coupe le balayage et le générateur (hors mesure auto en cours)."""
+        if self._auto_state:
+            return
+        if self.b_sweep.isChecked():
+            self.b_sweep.setChecked(False)              # arrête le balayage et remet le générateur à 0
+        elif self.t_mode.currentIndex() != 0:
+            self.t_mode.setCurrentIndex(0); self._tone()  # coupe le signal de test
+
+    def _on_conn(self, ok, _info):
+        if not ok and self.sweep_timer.isActive():
+            self.sweep_timer.stop(); self.b_sweep.setChecked(False)
+
     def leave(self):
+        self._stop_signal()
         if self.an and not self._auto_state:
             self.b_rta.setChecked(False)

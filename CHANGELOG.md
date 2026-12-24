@@ -1,5 +1,12 @@
 ﻿# Historique des versions
 
+## 1.6.1
+- **Correction : page Diagnostic** — « Lire 0x50 » et « Lire 0x19 » lisaient toujours l'index/adresse par defaut au lieu de la valeur saisie. La valeur du champ est maintenant prise en compte au moment du clic.
+- **Correction : page Mesure** — le balayage et le signal de test s'arretent desormais en quittant la page et a la deconnexion du DSP (avant, le DSP continuait d'emettre en arriere-plan).
+- **Robustesse** : defaut mutable supprime dans MeterFrame et VuBridge ; sauvegarde auto differee de 2 s au demarrage pour ne plus retarder les premieres actions ; zip(..., strict=) explicite ; trace de debug sur la lecture des vumetres ; docstring du journal corrigee.
+- **Nettoyage du code** : ~80 remontees de l'analyse statique corrigees (imports inutilises, litteraux, annotations, suppressions mortes).
+- **Tests** : nouvelle suite 	est_core dans la CI (round-trips dump/JSON/.prs, annuler/refaire, coordination solo/volume, heuristique d'ecoute G/D, verificateur de config, cible perso, export CSV, sauvegarde NAS).
+
 ## 1.6.0
 - **Verificateur de configuration** : un bouton « Verifier la config » (page Presets) signale les erreurs probables avant livraison — sortie routee mais mutee, EQ bypasse alors que des bandes sont reglees, limiteur au-dessus de 0 dB, phase inversee sur une seule voie d'une paire, entree non routee, delai enorme, niveau tres bas, pleine bande.
 - **Courbe cible personnalisee** pour l'auto-EQ : charge une cible maison (frequence/dB), reutilisable (dossier Cibles).
@@ -81,6 +88,7 @@
 
 ## 1.0.0
 - PremiÃ¨re version.
+
 
 
 

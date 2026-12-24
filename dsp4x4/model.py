@@ -90,7 +90,7 @@ class Program:
 
     # ------------------------------------------------------------------ dump
     @classmethod
-    def from_dump(cls, d: bytes) -> "Program":
+    def from_dump(cls, d: bytes) -> Program:
         if len(d) < P.DUMP_SIZE:
             raise ValueError(f"dump trop court ({len(d)} octets)")
         p = cls(name=_name(d, 2, P.NAME_LEN), inputs=[], outputs=[], raw=bytes(d[:P.DUMP_SIZE]),
@@ -160,7 +160,7 @@ class Program:
         return json.dumps(data, indent=2, ensure_ascii=False)
 
     @classmethod
-    def from_json(cls, s: str) -> "Program":
+    def from_json(cls, s: str) -> Program:
         data = json.loads(s)
         p = cls(name=data["name"], inputs=[], outputs=[], raw=bytes.fromhex(data.get("raw", "")),
                 delay_unit=int(data.get("delay_unit", 0)))
@@ -172,7 +172,7 @@ class Program:
         return p
 
     @classmethod
-    def from_prs(cls, data: bytes) -> "Program":
+    def from_prs(cls, data: bytes) -> Program:
         """Fichier .prs de l'éditeur d'origine : '***4x4MINIV010**' + dump sans les 2 premiers octets."""
         body = data[16:16 + P.DUMP_SIZE - 2]
         return cls.from_dump(b"\xff\x00" + body.ljust(P.DUMP_SIZE - 2, b"\0"))
@@ -180,5 +180,5 @@ class Program:
     def to_prs(self) -> bytes:
         return b"***4x4MINIV010**" + self.to_dump()[2:2 + 418] + b"\r\n"
 
-    def clone(self) -> "Program":
+    def clone(self) -> Program:
         return copy.deepcopy(self)

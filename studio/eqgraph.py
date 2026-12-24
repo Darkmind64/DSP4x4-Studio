@@ -144,7 +144,7 @@ class EqGraph(QWidget):
     def _curve(self, vals: np.ndarray) -> QPainterPath:
         path = QPainterPath()
         r = self.plot()
-        for i, (f, v) in enumerate(zip(R.FREQS, vals)):
+        for i, (f, v) in enumerate(zip(R.FREQS, vals, strict=False)):
             y = max(r.top() - 40, min(r.bottom() + 40, self.gy(float(v))))
             pt = QPointF(self.fx(f), y)
             path.moveTo(pt) if i == 0 else path.lineTo(pt)
@@ -176,7 +176,7 @@ class EqGraph(QWidget):
         if self.rta is not None and self.rta_freqs is not None and not self.phase_mode:
             path = QPainterPath()
             w = r.width() / max(1, len(self.rta_freqs))
-            for fq, v in zip(self.rta_freqs, self.rta):
+            for fq, v in zip(self.rta_freqs, self.rta, strict=False):
                 y = self.gy(float(v)); x = self.fx(float(fq))
                 path.addRect(QRectF(x - w * 0.42, y, w * 0.84, r.bottom() - y))
             p.setPen(Qt.NoPen); p.setBrush(t.c("accent", 40)); p.drawPath(path)
@@ -186,11 +186,11 @@ class EqGraph(QWidget):
         # courbes superposées (mesure avant / après correction…) + légende
         if not self.phase_mode:
             lx = r.left() + 10
-            for vals, col, wdt, dashed, lab in self.overlays:
+            for vals, col, wdt, dashed, _lab in self.overlays:
                 p.setPen(QPen(QColor(col), wdt, Qt.DashLine if dashed else Qt.SolidLine)); p.setBrush(Qt.NoBrush)
                 p.drawPath(self._curve(vals))
             fl = QFont(); fl.setPointSizeF(8); p.setFont(fl)
-            for vals, col, wdt, dashed, lab in self.overlays:
+            for _vals, col, _wdt, dashed, lab in self.overlays:
                 if lab:
                     p.setPen(QPen(QColor(col), 2.5, Qt.DashLine if dashed else Qt.SolidLine))
                     p.drawLine(QPointF(lx, r.top() + 12), QPointF(lx + 18, r.top() + 12))
